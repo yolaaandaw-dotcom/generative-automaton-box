@@ -1,5 +1,7 @@
 # 一笔画盒子
 
+**在线玩 / Try it:** https://yolaaandaw-dotcom.github.io/generative-automaton-box/make.html
+
 画一笔，得到一个会把这一笔画出来的手摇盒子：盒盖上有这一笔的凸起，顶上一个摇柄，正面伸出两根臂夹着一支垂直的笔。全部零件 3D 打印。
 
 ## 怎么用
