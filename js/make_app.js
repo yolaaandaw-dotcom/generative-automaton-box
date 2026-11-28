@@ -8,7 +8,7 @@
   const pad = $('pad'), pc = pad.getContext('2d'), cv = $('gl'), gl = DBViewLine.create(cv), pcv = $('plate'), gp = DBViewLine.create(pcv), PL = DBPlate;
   const st = { raw: [], isDemo: true, demoI: 0, sol: null, parts: [], built: null, turn: 0, vel: AUTO, auto: true, grab: null, ex: 0, exGoal: 0, box: false, boxK: 0, drop: 0, sound: true, dirty: true, live: null, lastSolve: 0 };
   const DEMOS = ['hello', 'star', 'smile', 'heart'];
-  const BLUE = { deep: '#0b2a5b', main: '#1857d6', mid: '#5b8def', pale: '#bcd0f5', line: '#dbe6f8', white: '#ffffff' };
+  const BLUE = { deep: '#0b2a5b', main: '#1857d6', mid: '#5b8def', pale: '#bcd0f5', line: '#dbe6f8', white: '#ffffff' }, MUTED = '#4a6594';   // MUTED = --muted in make.html
   // line drawing: everything is white except the case (faint tint) and the four parts made from the signature (pale blue)
   const FILL = { frame: '#f1f6fe', walls: '#f1f6fe', lid: '#f1f6fe', camA: '#dce8fc', camB: '#dce8fc', camC: '#dce8fc', lidInk: '#153e9f' };
   const shade = (p) => FILL[p.id] || BLUE.white, SOFT = new Set(['lid']);   // drawn as outline only (rounded edges are built from fine steps)
@@ -25,15 +25,17 @@
     return { ok: false, reason: 'window' };
   }
   const WHY = { empty: '', strokes: 'Too many strokes for one turn of the cams. Try fewer.', fit: 'Too small. Write it larger.', window: 'The machine cannot reach this shape. Try writing it differently.' };
-  function say(text, warn) { const m = $('msg'); m.textContent = text || ''; m.className = 'cap' + (warn ? ' warn' : ''); }
+  // the note in the corner of the paper: the size the machine writes this at, or why it cannot
+  function say(text, warn) { const m = $('msg'); m.textContent = text || ''; m.className = 'size' + (warn ? ' warn' : ''); }
 
   function update(final) {               // solve now (fast); rebuild the 3D parts only when the pen is up
     const raw = st.live ? st.raw.concat([st.live]) : st.raw;
-    if (!raw.length) { say('Write here with a mouse or a finger. Several strokes are fine.'); st.dirty = true; return; }
+    $('undo').disabled = $('clear').disabled = st.isDemo || !st.raw.length;      // nothing of yours on the paper yet
+    if (!raw.length) { say(''); st.dirty = true; return; }
     const sol = solve(raw);
     if (!sol.ok) { say(WHY[sol.reason] || 'The machine cannot write this.', true); st.dirty = true; return; }
     st.sol = sol; camShapes(sol);
-    say(sol.tooComplex ? 'This one is complex. The machine will round it off.' : st.isDemo ? 'This is an example. Write on the paper to replace it.' : 'The machine writes it ' + sol.size.w.toFixed(0) + ' × ' + sol.size.h.toFixed(0) + ' mm, ' + sol.nStrokes + (sol.nStrokes === 1 ? ' stroke.' : ' strokes.'), sol.tooComplex);
+    say(sol.tooComplex ? 'This one is complex. The machine will round it off.' : sol.size.w.toFixed(0) + ' × ' + sol.size.h.toFixed(0) + ' mm · ' + sol.nStrokes + (sol.nStrokes === 1 ? ' stroke' : ' strokes'), sol.tooComplex);
     st.dirty = true;
     if (final) { clearTimeout(update.t); update.t = setTimeout(rebuild, 260); }
   }
@@ -116,7 +118,8 @@
     pc.clearRect(0, 0, pw, ph);
     // a signing line with a cross, as on a form
     const by = Math.round(ph * 0.72) + 0.5, bx = pw * 0.1; pc.strokeStyle = BLUE.pale; pc.lineWidth = 1; pc.beginPath(); pc.moveTo(bx + 22, by); pc.lineTo(pw * 0.9, by); pc.moveTo(bx, by - 14); pc.lineTo(bx + 11, by - 3); pc.moveTo(bx + 11, by - 14); pc.lineTo(bx, by - 3); pc.stroke();
-    if (!st.raw.length && !st.live) { pc.fillStyle = BLUE.mid; pc.font = '300 22px Roboto, system-ui, sans-serif'; pc.textAlign = 'center'; pc.fillText('Sign here', pw / 2, by - 26); }
+    // until you have written something of your own, a label under the line says so; it goes when the pen touches the paper
+    if (st.isDemo || (!st.raw.length && !st.live)) { pc.fillStyle = MUTED; pc.font = '400 14px Roboto, system-ui, sans-serif'; pc.textAlign = 'left'; pc.fillText('Write here', bx + 22, by + 20); }
     pc.lineCap = 'round'; pc.lineJoin = 'round';
     const strokes = st.live ? st.raw.concat([st.live]) : st.raw;
     pc.strokeStyle = BLUE.pale; pc.lineWidth = 5;
@@ -161,11 +164,12 @@
     gl.cam.zoom = (w / h < 1.2 ? 1.25 : 1) * (1.12 + ex * 0.5 + st.boxK * 0.4); gl.cam.at[1] -= st.boxK * 14;
     gl.draw(poses, s.index / sol.N * sol.path.length);
   }
-  if (gl) { gl.setLook('#ffffff', BLUE.main, '#153e9f'); gl.cam.dist = 300; gl.cam.az = -0.6; gl.cam.el = 0.7; gl.onChange = () => { st.dirty = true; }; }
+  // "Drag to rotate" stays on the drawing until it has been turned (or zoomed) once
+  if (gl) { gl.setLook('#ffffff', BLUE.main, '#153e9f'); gl.cam.dist = 300; gl.cam.az = -0.6; gl.cam.el = 0.7; gl.onChange = () => { st.dirty = true; $('spin').classList.add('gone'); }; } else $('spin').remove();
   const sz = MC.size(); $('dims').textContent = sz.x.toFixed(0) + ' × ' + sz.y.toFixed(0) + ' × ' + sz.z.toFixed(0) + ' mm';
 
   // ---------------------------------------------------------------- the crank
-  const knob = $('knob'), hand = $('hand');
+  const knob = $('knob'), hand = $('hand'); $('turns').textContent = TURNS + ' turns per signature';
   { let t = ''; for (let i = 0; i < 12; i++) { const a = i * TAU / 12, c = Math.cos(a), s = Math.sin(a); t += '<line x1="' + (46 * c).toFixed(1) + '" y1="' + (46 * s).toFixed(1) + '" x2="' + (52 * c).toFixed(1) + '" y2="' + (52 * s).toFixed(1) + '"/>'; } $('ticks').innerHTML = t; }
   const ang = (e) => { const r = knob.getBoundingClientRect(); return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)); };
   const setAuto = (on) => { st.auto = on; $('auto').setAttribute('aria-pressed', on); };
@@ -206,7 +210,7 @@
     if (st.dirty) {
       st.dirty = false; drawPad(); if (gl) draw3d(); if (st.sol) camTurn(st.sol, S.stateAt(st.sol, st.turn / TURNS * TAU));
       hand.setAttribute('transform', 'rotate(' + (st.turn * 360).toFixed(1) + ')');
-      const lap = ((st.turn / TURNS) % 1 + 1) % 1 * TURNS; $('turns').textContent = st.built ? 'Turn ' + Math.min(TURNS, Math.floor(lap) + 1) + ' / ' + TURNS : TURNS + ' turns'; $('prog').setAttribute('stroke-dasharray', (lap / TURNS * 364.4).toFixed(1) + ' 400');
+      const lap = ((st.turn / TURNS) % 1 + 1) % 1 * TURNS; $('prog').setAttribute('stroke-dasharray', (lap / TURNS * 364.4).toFixed(1) + ' 400');   // the ring fills once per signature
     }
     requestAnimationFrame(frame);
   }
@@ -217,10 +221,11 @@
   const save = (data, name, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: type || 'application/octet-stream' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
   function downloadPlate() { const res = st.plate; if (!res) return; res.plates.forEach((m, i) => save(G.stl(m), res.plates.length === 1 ? 'signature_machine_plate.stl' : 'signature_machine_plate_' + (i + 1) + '.stl', 'model/stl')); }
   async function download(only) {
-    if (!st.built) return; const btn = $(only ? 'dlCams' : 'dlAll'), label = btn.textContent; btn.disabled = true; btn.textContent = 'Generating…';
+    if (!st.built) return; const btn = $(only ? 'dlCams' : 'dlAll'), label = btn.textContent; btn.disabled = true; btn.textContent = 'Generating…'; $('dlMsg').textContent = '';
     await new Promise((r) => setTimeout(r, 30));
     try {
-      const zip = new JSZip(), list = st.parts.filter((p) => !p.ghost && (!only || /^cam[ABC]$/.test(p.id)))   // only = just the three cams, enough to make the machine write something else, sol = st.built, names = [];
+      // only = just the parts made from the signature (the three cams and the lid): all that is reprinted to make the machine write something else
+      const zip = new JSZip(), list = st.parts.filter((p) => !p.ghost && (!only || p.custom)), sol = st.built, names = [];
       for (const p of list) { zip.file(p.id + '.stl', G.stl(printMesh(p))); names.push(p.id + '.stl' + (p.custom ? '  (this signature)' : '')); await new Promise((r) => setTimeout(r, 0)); }
       zip.file('README.txt', ['Signature machine, 35 mm movement - trial parts', '', 'Written size: ' + sol.size.w.toFixed(1) + ' x ' + sol.size.h.toFixed(1) + ' mm, ' + sol.nStrokes + ' stroke(s); ' + TURNS + ' turns of the crank per signature.',
         'Outside: ' + sz.x.toFixed(0) + ' x ' + sz.y.toFixed(0) + ' x ' + sz.z.toFixed(0) + ' mm.', '',
@@ -228,8 +233,8 @@
         'camA, camB, camC and lid (the signature is cut 0.6 mm into its top) belong to this signature; every other part stays the same for a new one.', '', ...names].join('\n'));
       zip.file('signature.json', JSON.stringify({ version: 1, strokes: st.raw.map((s) => s.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)])) }));
       const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }), a = document.createElement('a');
-      a.href = URL.createObjectURL(blob); a.download = only ? 'signature_cams.zip' : 'signing_machine_parts.zip'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    } catch (e) { console.error(e); say('Could not generate the files: ' + e.message, true); }
+      a.href = URL.createObjectURL(blob); a.download = only ? 'signature_cams_and_lid.zip' : 'signing_machine_parts.zip'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    } catch (e) { console.error(e); $('dlMsg').textContent = 'Could not generate the files: ' + e.message; }
     btn.disabled = false; btn.textContent = label;
   }
   $('dlCams').onclick = () => download(true); $('dlAll').onclick = () => download(false); $('dlPlate').onclick = downloadPlate;
