@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>一笔画盒子 · 纯齿轮版</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* 和凸轮版同一套制图桌配色。左边是你画的和机器画的，右边是算出来的那一组齿轮：每个齿轮只有一根臂。 */
+:root{
+  --bg:#eceee9; --panel:#ffffff; --panel2:#f5f6f2; --fg:#1b2129; --muted:#66707d; --line:#d3d7d0; --grid:#e1e4dc;
+  --g1:#d2691e; --g1-fill:rgba(210,105,30,.14); --g2:#1e8787; --g2-fill:rgba(30,135,135,.14); --trace:#6a4bbf; --drawn:#8a929c;
+  --warn:#b4541a; --ok:#2a7f4f; --focus:#2b6cb0;
+  --font:'IBM Plex Sans','PingFang SC','Hiragino Sans GB','Microsoft YaHei',system-ui,sans-serif;
+  --mono:'IBM Plex Mono','PingFang SC',Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){ :root{
+  --bg:#14181d; --panel:#1c2229; --panel2:#222a32; --fg:#e4e8ec; --muted:#98a2ae; --line:#2b333c; --grid:#232a32;
+  --g1:#f08a3c; --g1-fill:rgba(240,138,60,.16); --g2:#3fb5b5; --g2-fill:rgba(63,181,181,.16); --trace:#a58cf0; --drawn:#6f7985;
+  --warn:#f0a060; --ok:#5fc48a; --focus:#7db3ea; color-scheme:dark } }
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:14px;line-height:1.5}
+.app{display:flex;flex-direction:column;gap:12px;padding:14px 16px 28px;max-width:1400px;margin:0 auto}
+header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+header h1{font-size:18px;font-weight:600;margin:0}
+header p{margin:0;color:var(--muted);font-size:13px}
+header a{color:var(--muted);font-size:13px;margin-left:auto}
+.io{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+@media (max-width:900px){ .io{grid-template-columns:minmax(0,1fr)} }
+.box{background:var(--panel);border:1px solid var(--line);border-radius:6px;position:relative;min-width:0;overflow:hidden}
+.box h2{position:absolute;left:10px;top:8px;margin:0;font-size:11px;letter-spacing:.08em;color:var(--muted);font-weight:600;pointer-events:none;z-index:1}
+.box .hint{position:absolute;right:10px;top:8px;font-size:12px;color:var(--muted);pointer-events:none;z-index:1}
+canvas{display:block;width:100%;touch-action:none}
+#inCv{cursor:crosshair}
+.legend{position:absolute;left:10px;bottom:8px;display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);pointer-events:none}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.bar{display:flex;gap:10px 16px;align-items:center;flex-wrap:wrap}
+.grp{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px}
+.grp b{font-family:var(--mono);font-weight:500;color:var(--fg);min-width:20px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden;background:var(--panel)}
+.seg button{font:inherit;font-size:13px;color:var(--fg);background:none;border:0;border-left:1px solid var(--line);padding:5px 10px;cursor:pointer}
+.seg button:first-child{border-left:0}
+.seg button[aria-pressed="true"]{background:var(--fg);color:var(--bg)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+input[type=range]{width:150px}
+.status{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.status div{background:var(--panel);padding:8px 12px}
+.status small{display:block;color:var(--muted);font-size:12px}
+.status b{font-family:var(--mono);font-weight:500;font-size:15px;font-variant-numeric:tabular-nums}
+.msg{font-size:13px;min-height:1.5em}
+.msg.warn{color:var(--warn)} .msg.ok{color:var(--ok)}
+details{font-size:13px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 12px}
+details summary{cursor:pointer;color:var(--muted)}
+table{border-collapse:collapse;width:100%;margin-top:8px;font-size:13px}
+th,td{text-align:left;padding:5px 10px 5px 0;border-top:1px solid var(--line)}
+th{color:var(--muted);font-weight:500;border-top:0}
+td.num{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.note{font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>一笔画盒子 · 纯齿轮版</h1>
+    <p>把一笔拆成几个匀速转动的齿轮。这一页只有算法预览，还没有零件文件。画幅按 5 cm 计算。</p>
+    <a href="index.html">回到凸轮版</a>
+  </header>
+
+  <div class="io">
+    <section class="box">
+      <h2>你画的，和齿轮画的</h2>
+      <div class="hint">按住拖动画一笔，松手就开始算</div>
+      <canvas id="inCv" aria-label="画图区"></canvas>
+      <div class="legend"><span><i style="background:var(--drawn)"></i>你画的</span><span><i style="background:var(--trace)"></i>齿轮画的</span><span><i style="background:var(--g2)"></i>一节一节的臂</span></div>
+    </section>
+    <section class="box">
+      <h2>算出来的齿轮</h2>
+      <div class="hint">每个齿轮只有一根臂：多长、从哪个方向起步</div>
+      <canvas id="gearCv" aria-label="齿轮组"></canvas>
+      <div class="legend"><span><i style="background:var(--g2)"></i>正转</span><span><i style="background:var(--g1)"></i>反转</span><span><i style="background:var(--trace)"></i>臂的末端</span></div>
+    </section>
+  </div>
+
+  <div class="bar">
+    <div class="grp">示例<div class="seg" id="demoSeg"><button data-d="heart">心</button><button data-d="star">五角星</button><button data-d="cat">猫脸</button><button data-d="house">小房子</button><button data-d="spiral">螺旋</button><button data-d="wave">波浪</button></div></div>
+    <div class="grp">齿轮数<div class="seg" id="autoSeg"><button data-a="1" aria-pressed="true">自动</button><button data-a="0" aria-pressed="false">手动</button></div><input id="num" type="range" min="2" max="16" step="1" value="8" aria-label="齿轮数"><b id="numL">8</b></div>
+    <div class="grp">最高转速<div class="seg" id="kSeg"><button data-k="4">4×</button><button data-k="6">6×</button><button data-k="8">8×</button><button data-k="12" aria-pressed="true">12×</button></div></div>
+    <div class="grp">优化<div class="seg" id="optSeg"><button data-o="1" aria-pressed="true">开</button><button data-o="0" aria-pressed="false">关</button></div></div>
+    <div class="grp">没画回起点时<div class="seg" id="closeSeg"><button data-c="auto" aria-pressed="true">自动</button><button data-c="loop" aria-pressed="false">直线连回</button><button data-c="retrace" aria-pressed="false">原路返回</button></div></div>
+  </div>
+
+  <div class="status" id="status"></div>
+  <div class="msg" id="msg"></div>
+
+  <details open>
+    <summary>齿轮清单（这就是每张图要生成的全部内容）</summary>
+    <table id="gearTable"></table>
+    <p class="note">转速是摇柄转一圈时这个齿轮转几圈，由齿数比决定。臂长和起始角度是这张图独有的。臂按从长到短排列，笔在最后一节的末端。</p>
+  </details>
+</div>
+
+<script src="js/core.js"></script>
+<script src="js/fourier.js"></script>
+<script src="js/gears_app.js"></script>
+</body>
+</html>

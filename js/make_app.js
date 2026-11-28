@@ -1,0 +1,242 @@
+// make_app.js - the generator page, laid out as the pipeline itself: signature -> three cams -> machine.
+// The paper is both the input and the machine's output (pale = what you wrote, blue = what the machine has written so far);
+// the cams in the middle change shape while you write and turn with the crank; the machine is a line drawing.
+(function () {
+  'use strict';
+  const G = DBGeom, S = DBSign, MC = DBMachine, M = MC.M, TAU = Math.PI * 2, $ = (id) => document.getElementById(id);
+  const TURNS = 9, AUTO = TURNS / 13;                 // crank turns per signature; auto speed in turns per second
+  const pad = $('pad'), pc = pad.getContext('2d'), cv = $('gl'), gl = DBViewLine.create(cv), pcv = $('plate'), gp = DBViewLine.create(pcv), PL = DBPlate;
+  const st = { raw: [], isDemo: true, demoI: 0, sol: null, parts: [], built: null, turn: 0, vel: AUTO, auto: true, grab: null, ex: 0, exGoal: 0, box: false, boxK: 0, drop: 0, sound: true, dirty: true, live: null, lastSolve: 0 };
+  const DEMOS = ['hello', 'star', 'smile', 'heart'];
+  const BLUE = { deep: '#0b2a5b', main: '#1857d6', mid: '#5b8def', pale: '#bcd0f5', line: '#dbe6f8', white: '#ffffff' };
+  // line drawing: everything is white except the case (faint tint) and the four parts made from the signature (pale blue)
+  const FILL = { frame: '#f1f6fe', walls: '#f1f6fe', lid: '#f1f6fe', camA: '#dce8fc', camB: '#dce8fc', camC: '#dce8fc', lidInk: '#153e9f' };
+  const shade = (p) => FILL[p.id] || BLUE.white, SOFT = new Set(['lid']);   // drawn as outline only (rounded edges are built from fine steps)
+
+  // ---------------------------------------------------------------- solving
+  // The pen tube has to stay inside the writing window in the floor; a drawing that does not fit at 35 mm is written a little smaller.
+  function fits(sol) { const r = M.tubeR + 1; for (const q of sol.path) if (q[0] - r < M.win[0] || q[0] + r > M.win[2] || q[1] - r < M.win[1] || q[1] + r > M.win[3]) return false; return true; }
+  function solve(raw) {
+    let last = null;
+    for (const write of [35, 32, 29, 26, 23, 20]) {
+      const sol = MC.solve(raw, Object.assign({}, M, { write })); if (!sol.ok) return last || sol;
+      last = sol; if (fits(sol)) { sol.write = write; return sol; }
+    }
+    return { ok: false, reason: 'window' };
+  }
+  const WHY = { empty: '', strokes: 'Too many strokes for one turn of the cams. Try fewer.', fit: 'Too small. Write it larger.', window: 'The machine cannot reach this shape. Try writing it differently.' };
+  function say(text, warn) { const m = $('msg'); m.textContent = text || ''; m.className = 'cap' + (warn ? ' warn' : ''); }
+
+  function update(final) {               // solve now (fast); rebuild the 3D parts only when the pen is up
+    const raw = st.live ? st.raw.concat([st.live]) : st.raw;
+    if (!raw.length) { say('Write here with a mouse or a finger. Several strokes are fine.'); st.dirty = true; return; }
+    const sol = solve(raw);
+    if (!sol.ok) { say(WHY[sol.reason] || 'The machine cannot write this.', true); st.dirty = true; return; }
+    st.sol = sol; camShapes(sol);
+    say(sol.tooComplex ? 'This one is complex. The machine will round it off.' : st.isDemo ? 'This is an example. Write on the paper to replace it.' : 'The machine writes it ' + sol.size.w.toFixed(0) + ' × ' + sol.size.h.toFixed(0) + ' mm, ' + sol.nStrokes + (sol.nStrokes === 1 ? ' stroke.' : ' strokes.'), sol.tooComplex);
+    st.dirty = true;
+    if (final) { clearTimeout(update.t); update.t = setTimeout(rebuild, 260); }
+  }
+  function rebuild() {
+    const sol = st.sol; if (!sol || st.built === sol) return;
+    const parts = MC.build(sol), first = !st.parts.length;
+    for (const p of parts) if (first || p.custom) {       // slabs marked soft (rounded shapes built from fine steps) are drawn as a second, outline-only piece
+      const soft = p.slabs.filter((q) => q.soft);
+      if (soft.length && soft.length < p.slabs.length) { gl.setPart(p.id, G.solid(p.slabs.filter((q) => !q.soft)), shade(p)); gl.setPart(p.id + '~', G.solid(soft), shade(p), true); }
+      else gl.setPart(p.id, p.id === 'frame' ? G.solid(p.slabs.filter((q) => !q.shell)) : MC.mesh(p), shade(p), SOFT.has(p.id));
+    }
+    if (first) gl.setPart('walls', G.solid(parts[0].slabs.filter((q) => q.shell)), FILL.walls, true);
+    if (first) gl.setPaper(-M.inX + 3, M.inYf + 3, M.inX - 3, M.floorFront - 2);
+    gl.setTrace(sol.path, sol.lift);
+    if (!first) { st.drop = 1; const c = $('cams'); c.classList.remove('fresh'); void c.offsetWidth; c.classList.add('fresh'); }   // the new cams drop into the machine
+    st.parts = parts; st.built = sol; st.dirty = true; $('dlCams').disabled = $('dlAll').disabled = false;
+    clearTimeout(rebuild.t); rebuild.t = setTimeout(layPlate, first ? 60 : 350);
+  }
+  // ---------------------------------------------------------------- the print plate
+  // Every part laid out the way it prints, on one bed. Parts that do not depend on the signature are kept from the first time.
+  const plateCache = new Map(); let plateDirty = false;
+  function layPlate() {
+    if (!gp || !st.built) return; const res = PL.plates(st.parts, { cache: plateCache }), b = res.bed; st.plate = res;
+    for (const q of res.placed) {
+      let mesh = q.mesh;
+      if (q.id === 'frame') {            // for the drawing only: the case with a plain top edge, so that its walls can be outlined
+        const fr = st.parts[0], wall = fr.slabs.filter((s) => s.shell && s.z0 === 0).sort((a, b) => b.z1 - a.z1)[0], zl = MC.M.z.lid;
+        mesh = G.place(G.forPrint(G.solid(fr.slabs.filter((s) => !s.shell || s.z1 <= wall.z1 + 1e-6 || s.z0 >= zl - 1e-6).concat([{ reg: wall.reg, z0: wall.z1, z1: zl }]))), { rot: q.quarter * Math.PI / 2, x: q.cx, y: q.cy });
+      }
+      gp.setPart(q.id, mesh, q.custom ? '#dce8fc' : BLUE.white, q.id === 'lid' || q.id === 'gearCrank');
+    }
+    gp.setPaper(-b[0] / 2, -b[1] / 2, b[0] / 2, b[1] / 2); st.platePoses = new Map(res.placed.map((q) => [q.id, { x: 0, y: 0, rot: 0, lift: 0, hidden: q.plate !== 0 }]));
+    $('plateInfo').textContent = res.report.length + ' parts · ' + res.plates.length + (res.plates.length === 1 ? ' plate · ' : ' plates · ') + b[0] + ' × ' + b[1] + ' mm bed'; $('dlPlate').disabled = false; plateDirty = true;
+  }
+  function drawPlate() {
+    if (!gp || !st.platePoses) return; const dpr = window.devicePixelRatio || 1, w = pcv.clientWidth, h = Math.round(Math.max(260, Math.min(420, w * 0.5))); pcv.style.height = h + 'px';
+    if (pcv.width !== Math.round(w * dpr) || pcv.height !== Math.round(h * dpr)) { pcv.width = Math.round(w * dpr); pcv.height = Math.round(h * dpr); }
+    gp.draw(st.platePoses, 0);
+  }
+  if (gp) { gp.setLook('#ffffff', BLUE.main, '#153e9f'); gp.cam.at = [0, -4, 8]; gp.cam.dist = 500; gp.cam.az = -0.42; gp.cam.el = 0.86; gp.cam.zoom = 1; gp.onChange = () => { plateDirty = true; }; }
+
+  // The middle panel. Each cam is drawn as it will be printed (the follower path moved in by the roller radius), with its
+  // follower roller; camTurn() rotates them with the crank so you can watch the bumps push the followers.
+  let camK = 1, camKC = 1;
+  function camShapes(sol) {
+    const path = (pts, k) => { let d = ''; pts.forEach((q, i) => { d += (i ? 'L' : 'M') + (q[0] * k).toFixed(1) + ' ' + (-q[1] * k).toFixed(1); }); return d + 'Z'; };
+    const edge = (pts) => { const r = G.rings(G.offset(G.region(pts), -M.roller)); return r.length ? r[0] : pts; };
+    let rMax = 1; for (const q of sol.camA.concat(sol.camB)) rMax = Math.max(rMax, Math.hypot(q[0], q[1]));
+    camK = 52 / (rMax + M.roller); camKC = 0.72 * camK * rMax / M.liftCamR[1];
+    const axes = '<path d="M-62 0H62M0 -62V62" fill="none" stroke="' + BLUE.pale + '" stroke-width="1" stroke-dasharray="7 3 1.5 3"/>';
+    const body = (d, k) => axes + '<g class="rot"><path class="shape" d="' + d + '" fill="#dce8fc" stroke="#153e9f" stroke-width="1.5" stroke-linejoin="round"/><circle r="' + (M.shaftR * k).toFixed(1) + '" fill="#fff" stroke="#153e9f" stroke-width="1.2"/><path d="M0 0V' + (-M.shaftR * k).toFixed(1) + '" stroke="#153e9f" stroke-width="1.2"/></g>' +
+      '<circle class="roll" r="' + (M.roller * k).toFixed(1) + '" fill="#fff" stroke="#153e9f" stroke-width="1.5"/>';
+    $('cA').innerHTML = body(path(edge(sol.camA), camK), camK); $('cB').innerHTML = body(path(edge(sol.camB), camK), camK);
+    const c = []; for (let q = 0; q < sol.N; q += 2) { const r = M.liftCamR[0] + (M.liftCamR[1] - M.liftCamR[0]) * sol.lift[q], a = -q * TAU / sol.N; c.push([r * Math.cos(a), r * Math.sin(a)]); }
+    $('cC').innerHTML = body(path(c, camKC), camKC);
+    // the lid seen from above: window, the two shaft holes, and the signature cut into it
+    const X = M.inX + M.wall, y0 = M.inYf - M.wall, y1 = M.inYb + M.wall, kl = 112 / (y1 - y0), my = (y0 + y1) / 2, px = (x) => (x * kl).toFixed(1), py = (y) => (-(y - my) * kl).toFixed(1);
+    const pb = MC.portBox(), sp = MC.signPlace(sol); let d = '';
+    for (const sk of sol.strokes) sk.forEach((q, i) => { d += (i ? 'L' : 'M') + px(sp.ox + q[0] * sp.k) + ' ' + py(sp.oy + q[1] * sp.k); });
+    $('cD').innerHTML = '<rect class="shape" x="' + px(-X) + '" y="' + py(y1) + '" width="' + (2 * X * kl).toFixed(1) + '" height="' + ((y1 - y0) * kl).toFixed(1) + '" rx="' + ((M.cornerR + M.wall) * kl).toFixed(1) + '" fill="#dce8fc" stroke="#153e9f" stroke-width="1.5"/>' +
+      '<rect x="' + px(pb[0]) + '" y="' + py(pb[3]) + '" width="' + ((pb[2] - pb[0]) * kl).toFixed(1) + '" height="' + ((pb[3] - pb[1]) * kl).toFixed(1) + '" rx="' + (M.port.r * kl).toFixed(1) + '" fill="#fff" stroke="#153e9f" stroke-width="1.2"/><circle cx="0" cy="' + py(0) + '" r="2.4" fill="#fff" stroke="#153e9f"/><circle cx="' + px(M.crank[0]) + '" cy="' + py(M.crank[1]) + '" r="2.4" fill="#fff" stroke="#153e9f"/>' +
+      '<path d="' + d + '" fill="none" stroke="#153e9f" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>';
+  }
+  function camTurn(sol, s) {
+    const deg = (-s.phi * 180 / Math.PI).toFixed(2), set = (id, x, y) => { const g = $(id).querySelector('.rot'), r = $(id).querySelector('.roll'); if (!g) return; g.setAttribute('transform', 'rotate(' + deg + ')'); r.setAttribute('cx', x.toFixed(1)); r.setAttribute('cy', y.toFixed(1)); };
+    set('cA', s.QA[0] * camK, -s.QA[1] * camK); set('cB', s.QB[0] * camK, -s.QB[1] * camK);
+    set('cC', (M.liftCamR[0] + (M.liftCamR[1] - M.liftCamR[0]) * s.lift + M.roller) * camKC, 0);
+  }
+
+  // ---------------------------------------------------------------- the paper
+  let pw = 0, ph = 0;
+  function sizePad() { const dpr = window.devicePixelRatio || 1, w = pad.clientWidth, h = Math.round(Math.max(340, Math.min(w * 1.1, window.innerHeight - 196))); pad.style.height = h + 'px'; pad.width = Math.round(w * dpr); pad.height = Math.round(h * dpr); pw = w; ph = h; pc.setTransform(dpr, 0, 0, dpr, 0, 0); }
+  function demoRaw(name) {               // sample strokes scaled to sit in the middle of the paper
+    const raw = S.demo(name); let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const s of raw) for (const p of s) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+    const k = Math.min(pw * 0.56 / (x1 - x0), ph * 0.42 / (y1 - y0));
+    return raw.map((s) => s.map((p) => [pw / 2 + (p[0] - (x0 + x1) / 2) * k, ph / 2 + (p[1] - (y0 + y1) / 2) * k]));
+  }
+  function drawPad() {
+    pc.clearRect(0, 0, pw, ph);
+    // a signing line with a cross, as on a form
+    const by = Math.round(ph * 0.72) + 0.5, bx = pw * 0.1; pc.strokeStyle = BLUE.pale; pc.lineWidth = 1; pc.beginPath(); pc.moveTo(bx + 22, by); pc.lineTo(pw * 0.9, by); pc.moveTo(bx, by - 14); pc.lineTo(bx + 11, by - 3); pc.moveTo(bx + 11, by - 14); pc.lineTo(bx, by - 3); pc.stroke();
+    if (!st.raw.length && !st.live) { pc.fillStyle = BLUE.mid; pc.font = '300 22px Roboto, system-ui, sans-serif'; pc.textAlign = 'center'; pc.fillText('Sign here', pw / 2, by - 26); }
+    pc.lineCap = 'round'; pc.lineJoin = 'round';
+    const strokes = st.live ? st.raw.concat([st.live]) : st.raw;
+    pc.strokeStyle = BLUE.pale; pc.lineWidth = 5;
+    for (const s of strokes) { pc.beginPath(); pc.moveTo(s[0][0], s[0][1]); for (const p of s) pc.lineTo(p[0], p[1]); if (s.length === 1) pc.lineTo(s[0][0] + 0.1, s[0][1]); pc.stroke(); }
+    const sol = st.sol; if (!sol || !strokes.length || st.live) return;
+    // the machine's ink so far, mapped back from machine millimetres to the paper
+    const f = sol.norm.s / sol.fit.k, X = (p) => sol.norm.cx + (p[0] - sol.fit.tx) * f, Y = (p) => sol.norm.cy - (p[1] - sol.fit.ty) * f;
+    const idx = ((st.turn / TURNS) % 1 + 1) % 1 * sol.N, n = Math.floor(idx);
+    pc.strokeStyle = BLUE.main; pc.lineWidth = 2.6; pc.beginPath(); let down = false;
+    for (let i = 0; i <= n && i < sol.N; i++) { const p = sol.path[i]; if (sol.lift[i] > 0.5) { down = false; continue; } if (down) pc.lineTo(X(p), Y(p)); else { pc.moveTo(X(p), Y(p)); pc.lineTo(X(p) + 0.1, Y(p)); down = true; } }
+    pc.stroke();
+    const s = S.stateAt(sol, st.turn / TURNS * TAU), up = s.lift > 0.5, x = X(s.P), y = Y(s.P);
+    pc.beginPath(); pc.arc(x, y, up ? 9 : 6, 0, TAU);
+    if (up) { pc.strokeStyle = BLUE.mid; pc.lineWidth = 2; pc.stroke(); } else { pc.fillStyle = BLUE.main; pc.fill(); }
+  }
+  const pos = (e) => { const r = pad.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  pad.addEventListener('pointerdown', (e) => {
+    try { pad.setPointerCapture(e.pointerId); } catch (_) { }
+    if (st.isDemo) { st.raw = []; st.isDemo = false; }
+    st.live = [pos(e)]; st.dirty = true; e.preventDefault();
+  });
+  pad.addEventListener('pointermove', (e) => {
+    if (!st.live) return; const p = pos(e), l = st.live[st.live.length - 1]; if (Math.hypot(p[0] - l[0], p[1] - l[1]) < 2) return;
+    st.live.push(p); st.dirty = true;
+    const now = performance.now(); if (now - st.lastSolve > 90) { st.lastSolve = now; update(false); }   // the cams change shape while you write
+  });
+  const penUp = () => { if (!st.live) return; st.raw.push(st.live); st.live = null; st.turn = 0; update(true); };
+  pad.addEventListener('pointerup', penUp); pad.addEventListener('pointercancel', penUp);
+  $('undo').onclick = () => { if (st.isDemo) return; st.raw.pop(); st.turn = 0; update(true); };
+  $('clear').onclick = () => { st.raw = []; st.isDemo = false; st.turn = 0; update(true); };
+  $('demo').onclick = () => { st.demoI = (st.demoI + 1) % DEMOS.length; st.raw = demoRaw(DEMOS[st.demoI]); st.isDemo = true; st.turn = 0; update(true); };
+
+  // ---------------------------------------------------------------- the machine
+  function draw3d() {
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = ph || 400; cv.style.height = h + 'px';
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const sol = st.built; if (!sol) return;
+    const phi = st.turn / TURNS * TAU, s = S.stateAt(sol, phi), poses = new Map(), ex = st.ex * st.ex * (3 - 2 * st.ex), dropUp = st.drop * st.drop * 46;
+    for (const p of st.parts) { const t = p.pose(s); poses.set(p.id, { x: t.x, y: t.y, rot: t.rot, lift: (t.lift || 0) + ex * p.explode * 9 + (p.custom ? dropUp : 0), hidden: p.lid && !st.box }); poses.set(p.id + '~', poses.get(p.id)); }
+    poses.set('walls', { x: 0, y: 0, rot: 0, lift: 0, hidden: !st.box });
+    gl.cam.at = [16, -38, 26 + ex * 34]; st.boxK += ((st.box ? 1 : 0) - st.boxK) * 0.2; if (Math.abs((st.box ? 1 : 0) - st.boxK) > 0.004) st.dirty = true;
+    gl.cam.zoom = (w / h < 1.2 ? 1.25 : 1) * (1.12 + ex * 0.5 + st.boxK * 0.4); gl.cam.at[1] -= st.boxK * 14;
+    gl.draw(poses, s.index / sol.N * sol.path.length);
+  }
+  if (gl) { gl.setLook('#ffffff', BLUE.main, '#153e9f'); gl.cam.dist = 300; gl.cam.az = -0.6; gl.cam.el = 0.7; gl.onChange = () => { st.dirty = true; }; }
+  const sz = MC.size(); $('dims').textContent = sz.x.toFixed(0) + ' × ' + sz.y.toFixed(0) + ' × ' + sz.z.toFixed(0) + ' mm';
+
+  // ---------------------------------------------------------------- the crank
+  const knob = $('knob'), hand = $('hand');
+  { let t = ''; for (let i = 0; i < 12; i++) { const a = i * TAU / 12, c = Math.cos(a), s = Math.sin(a); t += '<line x1="' + (46 * c).toFixed(1) + '" y1="' + (46 * s).toFixed(1) + '" x2="' + (52 * c).toFixed(1) + '" y2="' + (52 * s).toFixed(1) + '"/>'; } $('ticks').innerHTML = t; }
+  const ang = (e) => { const r = knob.getBoundingClientRect(); return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)); };
+  const setAuto = (on) => { st.auto = on; $('auto').setAttribute('aria-pressed', on); };
+  knob.addEventListener('pointerdown', (e) => { try { knob.setPointerCapture(e.pointerId); } catch (_) { } st.grab = { a: ang(e), t: performance.now() }; st.vel = 0; setAuto(false); audio(); e.preventDefault(); });
+  knob.addEventListener('pointermove', (e) => {
+    if (!st.grab) return; const a = ang(e), now = performance.now(); let d = a - st.grab.a; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU;
+    const dt = Math.max(1, now - st.grab.t) / 1000; st.turn += d / TAU; st.vel = Math.max(-2.5, Math.min(2.5, st.vel * 0.6 + 0.4 * (d / TAU / dt))); st.grab = { a, t: now }; st.dirty = true;
+  });
+  const drop = () => { if (st.grab && performance.now() - st.grab.t > 120) st.vel = 0; st.grab = null; };
+  knob.addEventListener('pointerup', drop); knob.addEventListener('pointercancel', drop);
+  knob.addEventListener('keydown', (e) => { const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0; if (!d) return; setAuto(false); st.vel = 0; st.turn += d / 12; st.dirty = true; e.preventDefault(); });
+  $('auto').onclick = () => { setAuto(!st.auto); audio(); };
+  // three ways to look at it: the closed box, the movement without its case, everything lifted apart
+  for (const b of $('mode').children) b.onclick = () => { const m = b.dataset.m; st.box = m !== 'open'; st.exGoal = m === 'apart' ? 1 : 0; for (const o of $('mode').children) o.setAttribute('aria-pressed', o === b); st.dirty = true; };
+  $('snd').onclick = () => { st.sound = !st.sound; $('snd').setAttribute('aria-pressed', st.sound); audio(); };
+
+  // one soft click per tooth of the crank pinion
+  let ac = null, lastTooth = 0;
+  function audio() { if (ac || !st.sound) return; try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (_) { } }
+  function click() {
+    if (!ac || !st.sound || ac.state !== 'running') return;
+    const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain(); o.type = 'triangle'; o.frequency.setValueAtTime(1500 + Math.random() * 250, t); o.frequency.exponentialRampToValueAtTime(500, t + 0.03);
+    g.gain.setValueAtTime(0.07, t); g.gain.exponentialRampToValueAtTime(0.0008, t + 0.045); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + 0.05);
+  }
+
+  // ---------------------------------------------------------------- loop
+  let prev = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+    if (!st.grab) {
+      if (st.auto && st.built && !st.live) st.vel += (AUTO - st.vel) * Math.min(1, dt * 4); else st.vel *= Math.exp(-dt * 2.2);   // let go and it coasts like a flywheel
+      if (Math.abs(st.vel) > 0.003) { st.turn += st.vel * dt; st.dirty = true; }
+    }
+    if (st.drop > 0) { st.drop = Math.max(0, st.drop - dt * 1.5); st.dirty = true; }
+    if (st.ex !== st.exGoal) { st.ex += Math.sign(st.exGoal - st.ex) * Math.min(Math.abs(st.exGoal - st.ex), dt * 1.6); st.dirty = true; }
+    const tooth = Math.floor(st.turn * 12); if (tooth !== lastTooth) { lastTooth = tooth; click(); }
+    if (plateDirty) { plateDirty = false; drawPlate(); }
+    if (st.dirty) {
+      st.dirty = false; drawPad(); if (gl) draw3d(); if (st.sol) camTurn(st.sol, S.stateAt(st.sol, st.turn / TURNS * TAU));
+      hand.setAttribute('transform', 'rotate(' + (st.turn * 360).toFixed(1) + ')');
+      const lap = ((st.turn / TURNS) % 1 + 1) % 1 * TURNS; $('turns').textContent = st.built ? 'Turn ' + Math.min(TURNS, Math.floor(lap) + 1) + ' / ' + TURNS : TURNS + ' turns'; $('prog').setAttribute('stroke-dasharray', (lap / TURNS * 364.4).toFixed(1) + ' 400');
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------------------------------------------------------------- download
+  // Print orientation: as modelled, except parts whose wide face is on top. The tube's first two slabs are a stand-in for the pencil.
+  const printMesh = (p) => PL.orient(p);
+  const save = (data, name, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: type || 'application/octet-stream' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
+  function downloadPlate() { const res = st.plate; if (!res) return; res.plates.forEach((m, i) => save(G.stl(m), res.plates.length === 1 ? 'signature_machine_plate.stl' : 'signature_machine_plate_' + (i + 1) + '.stl', 'model/stl')); }
+  async function download(only) {
+    if (!st.built) return; const btn = $(only ? 'dlCams' : 'dlAll'), label = btn.textContent; btn.disabled = true; btn.textContent = 'Generating…';
+    await new Promise((r) => setTimeout(r, 30));
+    try {
+      const zip = new JSZip(), list = st.parts.filter((p) => !p.ghost && (!only || /^cam[ABC]$/.test(p.id)))   // only = just the three cams, enough to make the machine write something else, sol = st.built, names = [];
+      for (const p of list) { zip.file(p.id + '.stl', G.stl(printMesh(p))); names.push(p.id + '.stl' + (p.custom ? '  (this signature)' : '')); await new Promise((r) => setTimeout(r, 0)); }
+      zip.file('README.txt', ['Signature machine, 35 mm movement - trial parts', '', 'Written size: ' + sol.size.w.toFixed(1) + ' x ' + sol.size.h.toFixed(1) + ' mm, ' + sol.nStrokes + ' stroke(s); ' + TURNS + ' turns of the crank per signature.',
+        'Outside: ' + sz.x.toFixed(0) + ' x ' + sz.y.toFixed(0) + ' x ' + sz.z.toFixed(0) + ' mm.', '',
+        'Note: none of these parts has been test printed. The pen lift (arc track raised by a ramp on the lift rocker) is untested and', 'may bind or droop; snap fits are not designed yet, and the gear teeth are not phased, so the parts do not yet assemble into a working machine.', 'Parts are saved in the position they should print in. Two need support: rockC (under its upper arm) and gearCrank (under the handle).', '',
+        'camA, camB, camC and lid (the signature is cut 0.6 mm into its top) belong to this signature; every other part stays the same for a new one.', '', ...names].join('\n'));
+      zip.file('signature.json', JSON.stringify({ version: 1, strokes: st.raw.map((s) => s.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)])) }));
+      const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }), a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = only ? 'signature_cams.zip' : 'signing_machine_parts.zip'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    } catch (e) { console.error(e); say('Could not generate the files: ' + e.message, true); }
+    btn.disabled = false; btn.textContent = label;
+  }
+  $('dlCams').onclick = () => download(true); $('dlAll').onclick = () => download(false); $('dlPlate').onclick = downloadPlate;
+  $('dlCams').disabled = $('dlAll').disabled = $('dlPlate').disabled = true;
+
+  // ---------------------------------------------------------------- start
+  function resize() { const old = [pw, ph]; sizePad(); if (st.isDemo) { st.raw = demoRaw(DEMOS[st.demoI]); update(true); } else if (old[0] && st.raw.length) { const k = Math.min(pw / old[0], ph / old[1]); st.raw = st.raw.map((s) => s.map((p) => [pw / 2 + (p[0] - old[0] / 2) * k, ph / 2 + (p[1] - old[1] / 2) * k])); update(true); } st.dirty = true; plateDirty = true; }
+  window.addEventListener('resize', resize); resize(); requestAnimationFrame(frame);
+  window.DBMake = { st, solve, printMesh, layPlate };
+})();

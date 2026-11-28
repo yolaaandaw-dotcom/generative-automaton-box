@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>一笔画盒子 · 35 mm 机芯装配预览</title>
+<style>
+:root{--bg:#eceee9;--panel:#fff;--fg:#1b2129;--muted:#66707d;--line:#d3d7d0}
+@media (prefers-color-scheme: dark){:root{--bg:#14181d;--panel:#1c2229;--fg:#e4e8ec;--muted:#98a2ae;--line:#2b333c;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 'PingFang SC','Microsoft YaHei',system-ui,sans-serif}
+.app{max-width:1100px;margin:0 auto;padding:14px 16px 28px;display:flex;flex-direction:column;gap:10px}
+h1{font-size:18px;margin:0;font-weight:600} p{margin:0;color:var(--muted);font-size:13px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+canvas{display:block;width:100%;touch-action:none}
+.bar{display:flex;gap:10px 18px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.bar b{color:var(--fg);font-weight:500}
+input[type=range]{width:200px;vertical-align:middle}
+select,label{font:inherit;color:var(--fg)}
+.key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 10px;vertical-align:-1px}
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>35 mm 机芯装配预览</h1>
+  <p>所有零件都是按参数生成的实体，并查过一圈运动里互不相撞。还没有的：托板的铰链或导向、让抬笔摇臂贴住凸轮 C 的力、卡扣；齿轮的齿没有对相位。拖动旋转，滚轮缩放。</p>
+  <div class="box"><canvas id="gl"></canvas></div>
+  <div class="bar">
+    <span>图案 <select id="demo"><option value="wang">王</option><option value="hi">Hi</option><option value="yao">Yao</option><option value="sign">花体签名</option></select></span>
+    <span>写一次 <input type="range" id="phi" min="0" max="1000" value="120"></span>
+    <span>拆开看 <input type="range" id="ex" min="0" max="100" value="0"></span>
+    <label><input type="checkbox" id="shell"> 外壳和盖板</label>
+    <span id="dims"></span>
+  </div>
+  <div class="bar key"><span><i style="background:#d2691e"></i>凸轮 A / 摇臂 A</span><span><i style="background:#1e8787"></i>凸轮 B / 摇臂 B</span><span><i style="background:#6a4bbf"></i>凸轮 C / 抬笔摇臂 / 笔筒</span><span><i style="background:#3d4652"></i>棘爪</span><span><i style="background:#e0b040"></i>发条盒</span><span><i style="background:#8a929c"></i>齿轮、轴</span><span><i style="background:#3d6fb4"></i>银行卡 85.6 × 54</span><span><i style="background:#b9bec6"></i>左边线框：v1 的盒子 109 × 128 × 40</span></div>
+</div>
+<script src="vendor/clipper.js"></script>
+<script src="vendor/earcut.min.js"></script>
+<script src="js/core.js"></script>
+<script src="js/geom.js"></script>
+<script src="js/sign.js"></script>
+<script src="js/parts.js"></script>
+<script src="js/spring.js"></script>
+<script src="js/machine.js"></script>
+<script src="js/view3d.js"></script>
+<script>
+(function () {
+  const G = DBGeom, S = DBSign, MC = DBMachine, TAU = Math.PI * 2, $ = (id) => document.getElementById(id);
+  const cv = $('gl'), gl = DBView3D.create(cv), m = MC.M, sz = MC.size();
+  let sol = null, parts = [];
+  $('dims').innerHTML = '外形 <b>' + sz.x.toFixed(0) + ' × ' + sz.y.toFixed(0) + ' × ' + sz.z.toFixed(0) + ' mm</b>';
+  // for scale: a bank card and the outline of the v1 box
+  gl.setPart('card', G.solid([{ reg: G.rrect(58, m.inYf, 58 + 54, m.inYf + 85.6, 3), z0: 0, z1: 0.8 }]), '#3d6fb4');
+  const vx = -168, v1 = G.rect(vx, m.inYf, vx + 109, m.inYf + 128), ring = G.diff(v1, G.offset(v1, -3)), posts = [];
+  for (const [x, y] of [[vx, m.inYf], [vx + 106, m.inYf], [vx, m.inYf + 125], [vx + 106, m.inYf + 125]]) posts.push({ reg: G.rect(x, y, x + 3, y + 3), z0: 0, z1: 40 });
+  gl.setPart('v1', G.solid([{ reg: ring, z0: 0, z1: 2 }, { reg: ring, z0: 38, z1: 40 }, ...posts]), '#b9bec6');
+  function load() {
+    sol = MC.solve(S.demo($('demo').value)); parts = MC.build(sol);
+    for (const p of parts) gl.setPart(p.id, p.id === 'frame' ? G.solid(p.slabs.filter((q) => !q.shell)) : MC.mesh(p), p.color);
+    gl.setPart('walls', G.solid(parts[0].slabs.filter((q) => q.shell)), parts[0].color);
+    gl.setPaper(-m.inX + 3, m.inYf + 3, m.inX - 3, m.floorFront - 2); gl.setTrace(sol.path); draw();
+  }
+  function draw() {
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = Math.round(w * 0.58); cv.style.height = h + 'px';
+    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const phi = $('phi').value / 1000 * TAU, ex = $('ex').value / 100, shell = $('shell').checked, s = S.stateAt(sol, phi), poses = new Map();
+    for (const p of parts) { const t = p.pose(s); poses.set(p.id, { x: t.x, y: t.y, rot: t.rot, lift: (t.lift || 0) + ex * p.explode * 9, hidden: p.lid && !shell }); }
+    poses.set('walls', { x: 0, y: 0, rot: 0, lift: 0, hidden: !shell }); poses.set('card', { x: 0, y: 0, rot: 0 }); poses.set('v1', { x: 0, y: 0, rot: 0 });
+    gl.cam.at[2] = 16 + ex * 40; gl.cam.zoom = 1.02 + ex * 0.3;
+    gl.draw(poses, s.index / sol.N * sol.path.length);
+  }
+  gl.cam.at = [-30, -35, 16]; gl.cam.dist = 470; gl.cam.az = -0.3; gl.cam.el = 0.5;
+  gl.onChange = draw; for (const id of ['phi', 'ex']) $(id).oninput = draw; $('shell').onchange = draw; $('demo').onchange = load; window.addEventListener('resize', draw);
+  load(); window.DBLayout = { get sol() { return sol; }, get parts() { return parts; } };
+})();
+</script>
+</body>
+</html>

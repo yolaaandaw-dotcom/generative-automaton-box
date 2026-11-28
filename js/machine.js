@@ -1,0 +1,213 @@
+// machine.js - the 35 mm signing movement: three edge cams stacked on one shaft, interleaved with two rockers and
+// their spring barrels; rhombus arm and pen inside the box, writing through the open floor at the front.
+// Same kinematics as core.js / sign.js (only the configuration differs). World frame: cam shaft at the origin,
+// pivot in front of it (y < 0), z up from the paper.
+// Pen lift (as on hobby pen plotters): the pen tube slides in the two arm rings and rests on the paper by its own weight;
+// a round cap on top of the tube overhangs a tray with a window, and cam C raises the tray through rocker C to lift the pen.
+// Not in this model yet: the hinge / guides of the tray, what keeps rocker C on cam C, snap fits.
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./core.js'), require('./geom.js'), require('./sign.js'), require('./spring.js'), require('./parts.js'));
+  else root.DBMachine = factory(root.DBCore, root.DBGeom, root.DBSign, root.DBSpring, root.DBParts);
+})(typeof self !== 'undefined' ? self : this, function (C, G, S, SP, PT) {
+  'use strict';
+  const TAU = Math.PI * 2, RAD = Math.PI / 180;
+
+  const M = {
+    write: 35, L: 36, swing: 40, d: 24, rfRatio: 0.485, beta: 68, roller: 2.5,
+    shaftR: 3, dFlat: 1.0, fit: 0.25, postR: 2.3, jointR: 1.5, armW: 6, eyeR: 6.5, elbowR: 4.5,
+    tubeR: 5, tubeBore: 3.95, ringOut: 7.8,
+    wall: 2.4, inX: 47, inYf: -101, inYb: 29, floorFront: -50,
+    // the case: a plain soft-cornered box with its top edge rounded over; a rounded-rectangle window over the writing area and the signature cut straight into the lid
+    cornerR: 14, accent: '#c8894a', body: '#27324a',
+    topR: 4, sign: { w: 30, h: 10, above: 4.5, inset: 2, cut: 0.6, line: 0.45 }, port: { edge: 11, y1: -46, r: 12 },
+    // (signature: small, just above the window, flush with its right edge; window: same margin from both sides and the front)
+    // tray window = where the pen tube may go (the four demos use x -17..23, y -89..-57); the cap must reach past its edge
+    win: [-23.5, -96, 29.5, -51], capR: 25,
+    floorWin: [-41, -96.5, 35, -53.5, 10],   // opening in the floor over the paper: as large as the front of the box allows (the guide post stands to its right)
+    // lid snaps: spring arms stand up just inside the walls and click into blind pockets under the lid. [wall, position along it]
+    snap: { w: 6, t: 1.4, g: 1.4, barb: 0.6, len: 14, at: [['L', 0], ['R', -30], ['F', 0], ['B', -20]] },
+    liftPivot: [-36, -30], liftArm: 30.6, liftCamR: [14.5, 18],
+    // pen lift at the elbow: pin B has a head that runs in an arc track centred on the pivot; a ramp on rocker C raises the track
+    track: { a0: -100, a1: 10, slot: 1.8, lip: 3.2, z: 47.6, t: 1.4, lift: 3.0, gap: 0.3, post1: [44.6, 17], post2: [39, -53.5], postTop: 53 },
+    spring: { t: 0.9, b: 8, turns: 3.6, hubR: 4.6, boreR: 2.6, hexAF: 7.8, bossH: 4.4, swing: 80, need: 5.4, ringGap: 3.4, teeth: 48, ringW: 1.8, toothH: 0.8, useTeeth: 9 },
+    gearM: 1, zBig: 36, zSmall: 12, compound: [22.6, 8.2], crank: [1.8, 20.2],
+    // heights (mm above the paper)
+    z: { floor: 2.4, sprA: 3.0, rockA: 11.6, camA: 16.4, plate: 21.2, sprB: 23.8, rockB: 32.4, camB: 37.2, camC: 42.0, press: 47.4, gear1: 46.8, gear2: 51.4, lid: 56.0, top: 58.4, rockT: 4, camT: 4, linkT: 4, plateT: 2 },
+  };
+  const cfgOf = (m) => Object.assign({}, C.CFG, { L: m.L, swing: m.swing, O: [0, -m.d], rf: m.rfRatio * m.d, eta: [m.beta - m.swing, m.beta + m.swing], maxDraw: m.write,
+    box: [m.win[0] + m.tubeR + 1, m.win[1] + m.tubeR + 1, m.win[2] - m.tubeR - 1, m.win[3] - m.tubeR - 1] });   // the pen tube has to stay inside the window in the floor
+  const solve = (raw, m) => S.solve(raw, { cfg: cfgOf(m || M), maxSize: (m || M).write });
+
+  const part = (id, zh, color, slabs, pose, extra) => Object.assign({ id, file: id, zh, color, slabs, pose: pose || (() => ({ x: 0, y: 0, rot: 0 })), moving: !!pose, custom: false, explode: 0 }, extra || {});
+  const at = (reg, x, y) => G.transform(reg, { x, y });
+  // Rounded rectangle whose corners join the straight sides with G4 continuity: each corner is a degree-9 Bezier with five
+  // control points on either side lying on the straight edge, so position, tangent, curvature and its next two derivatives
+  // all match the line where they meet. r is the radius of the circular corner with the same apex; the blend starts 1.42 r out.
+  const BIN9 = [1, 9, 36, 84, 126, 126, 84, 36, 9, 1], G4D = [1, 0.82, 0.64, 0.46, 0.28];
+  function g4rect(x0, y0, x1, y1, r, n) {
+    const e = Math.min(1.42 * r, (x1 - x0) / 2, (y1 - y0) / 2), pts = []; n = n || 28;
+    // corners counter-clockwise: [corner point, direction back along the incoming edge, direction along the outgoing edge]
+    for (const [cx, cy, ax, ay, bx, by] of [[x1, y0, -1, 0, 0, 1], [x1, y1, 0, -1, -1, 0], [x0, y1, 1, 0, 0, -1], [x0, y0, 0, 1, 1, 0]]) {
+      const P = []; for (let i = 0; i < 5; i++) P.push([cx + ax * e * G4D[i], cy + ay * e * G4D[i]]); for (let i = 4; i >= 0; i--) P.push([cx + bx * e * G4D[i], cy + by * e * G4D[i]]);
+      for (let k = 0; k <= n; k++) { const t = k / n; let x = 0, y = 0; for (let i = 0; i < 10; i++) { const b = BIN9[i] * Math.pow(t, i) * Math.pow(1 - t, 9 - i); x += b * P[i][0]; y += b * P[i][1]; } pts.push([x, y]); }
+    }
+    return G.region(pts);
+  }
+
+  function build(sol, m) {
+    m = m || M; const cfg = sol.cfg, D = sol.D, z = m.z, O = cfg.O, out = [];
+    const hole = (r) => r + m.fit, shaftHole = G.circle(0, 0, hole(m.shaftR)), dBore = G.dshape(0, 0, m.shaftR + 0.15, m.dFlat);
+    // ---- frame: walls all round, floor only under the movement (the front is open to the paper), posts, barrel guides
+    const X = m.inX, w = m.wall, outer = g4rect(-X - w, m.inYf - w, X + w, m.inYb + w, m.cornerR + w), inner = g4rect(-X, m.inYf, X, m.inYb, m.cornerR);
+    const sp = SP.part(m.spring, 'A'), spN = SP.numbers(m.spring), Rt = spN.outerD / 2;
+    const guides = [0, 180, 320].map((a) => G.circle(O[0] + (Rt + 2) * Math.cos(a * RAD), O[1] + (Rt + 2) * Math.sin(a * RAD), 1.5));
+    // pawl for a spring ring: a small loose lever on a post, tip in a tooth gullet, thin tail resting on a stop pin.
+    // Angles are in the as-drawn frame of the spring (hand B); hand A is the mirror image.
+    const pawl = (hand) => {
+      const th = (hand === 'B' ? 217.5 : 82.5) * RAD, Ro = Rt - m.spring.toothH, pol = (r, a) => [r * Math.cos(a), r * Math.sin(a)];
+      const Pa = pol(Rt + 3.4, th + 34 * RAD), Pb = pol(Rt + 1.0, th + 7 * RAD), Pc = pol(Rt + 3.4, th + 62 * RAD), Ps = pol(Rt + 1.75, th + 62 * RAD);
+      let body = G.diff(G.unionAll([G.circle(Pa[0], Pa[1], 2.8), G.stroke([Pa, Pb], 0.6), G.region([pol(Rt + 1.3, th + 7.5 * RAD), pol(Ro + 0.2, th + 0.6 * RAD), pol(Rt + 1.2, th + 1 * RAD)]), G.stroke([Pa, Pc], 0.4)]), G.circle(Pa[0], Pa[1], 1.5 + m.fit));
+      let post = G.circle(Pa[0], Pa[1], 1.5), stop = G.circle(Ps[0], Ps[1], 1.2);
+      if (hand !== 'B') { body = G.transform(body, { mirror: true }); post = G.transform(post, { mirror: true }); stop = G.transform(stop, { mirror: true }); }
+      return { body: at(body, O[0], O[1]), posts: G.union(at(post, O[0], O[1]), at(stop, O[0], O[1])) };
+    };
+    const pwA = pawl('A'), pwB = pawl('B');
+    const fw = m.floorWin, penWin = g4rect(fw[0], fw[1], fw[2], fw[3], fw[4]);
+    const shell = (reg, z0, z1) => ({ reg, z0, z1, shell: true });
+    // corner blocks grow out of the walls and end in a pin each; the lid sits on them (plate and tray are notched round them)
+    const gapC = m.cornerR * (Math.SQRT2 - 1), corners = [[-X, m.inYf, 1, 1], [X, m.inYf, -1, 1], [-X, m.inYb, 1, -1], [X, m.inYb, -1, -1]], blocks = G.unionAll(corners.map(([x, y]) => G.inter(G.offset(inner, 1), G.circle(x, y, gapC + 3.4)))), notch4 = G.unionAll(corners.map(([x, y]) => G.circle(x, y, gapC + 3.9)));
+    const pinAt = (gapC + 1.9) / Math.SQRT2, pins = (r) => G.unionAll(corners.map(([x, y, sx, sy]) => G.circle(x + pinAt * sx, y + pinAt * sy, r)));
+    // Rounded top edge, radius m.topR, as thin steps (a slicer cuts it into layers anyway). The curve runs through the lid and on
+    // into the top of the walls. roundTop(z0, z1) lists the steps between two heights with the outline for each.
+    const Rt4 = m.topR, insetAt = (dep) => dep >= Rt4 ? 0 : Rt4 - Math.sqrt(Rt4 * Rt4 - (Rt4 - dep) * (Rt4 - dep));
+    const topCuts = [...Array(11)].map((_, k) => z.top - Rt4 * (1 - Math.sin(k * 9 * RAD)));                  // heights where the outline steps in
+    const roundTop = (z0, z1, extra) => { const zs = [z0, z1, ...topCuts.filter((v) => v > z0 + 0.01 && v < z1 - 0.01), ...(extra || []).filter((v) => v > z0 + 0.01 && v < z1 - 0.01)].sort((a, b) => a - b), list = [];
+      for (let k = 0; k + 1 < zs.length; k++) { const inset = insetAt(z.top - zs[k]); list.push({ z0: zs[k], z1: zs[k + 1], reg: inset > 0.02 ? G.offset(outer, -inset) : outer }); } return list; };
+    // Lid snaps. u = distance in from the inner face of the wall. A stepped bracket (45 deg, prints without support) carries an arm
+    // that stands free of the wall by sn.g and ends, inside the lid, in a barb facing the wall. The lid has a blind pocket for each:
+    // narrow at the bottom, so its rim sits under the barb, wider above. The arm bends inward as the lid goes on; a firm pull opens it.
+    const sn = m.snap, snAt = sn.at.map(([side, q]) => side === 'L' ? [-X, q, 1, 0] : side === 'R' ? [X, q, -1, 0] : side === 'F' ? [q, m.inYf, 0, 1] : [q, m.inYb, 0, -1]);
+    const snBox = (u0, u1, hw) => G.unionAll(snAt.map(([x, y, nx, ny]) => G.region([[u0, -hw], [u1, -hw], [u1, hw], [u0, hw]].map(([u, v]) => [x + nx * u - ny * v, y + ny * u + nx * v]))));
+    const snR = sn.g + sn.t, snZ = z.lid - sn.len, snSteps = 7, snap = [];
+    for (let k = 0; k < snSteps; k++) snap.push(shell(snBox(-0.5, snR * (k + 1) / snSteps, sn.w / 2), snZ - snR + snR * k / snSteps, snZ - snR + snR * (k + 1) / snSteps));
+    snap.push(shell(snBox(-0.5, snR, sn.w / 2), snZ, snZ + 1), shell(snBox(sn.g, snR, sn.w / 2), snZ + 1, z.lid + 0.75));
+    for (const [f, a0, a1] of [[0.58, 0.75, 0.95], [1, 0.95, 1.15], [0.75, 1.15, 1.35], [0.5, 1.35, 1.5], [0.25, 1.5, 1.7]]) snap.push(shell(snBox(sn.g - sn.barb * f, snR, sn.w / 2), z.lid + a0, z.lid + a1));
+    const zLip = z.lid + 0.65, zRoof = z.lid + 1.9, snCut = (z0) => z0 < zLip - 0.01 ? [snBox(sn.g - 0.15, snR + 0.8, sn.w / 2 + 0.3)] : z0 < zRoof - 0.01 ? [snBox(sn.g - sn.barb - 0.15, snR + 0.8, sn.w / 2 + 0.3)] : [];
+    const frame = [shell(G.diff(outer, inner), 0, z.top - Rt4), ...roundTop(z.top - Rt4, z.lid).map((q) => shell(G.diff(q.reg, inner), q.z0, q.z1)),
+      shell(blocks, z.floor, z.lid), shell(pins(1.3), z.lid, z.lid + 1.6), ...snap,
+      shell(G.diff(G.inter(inner, G.rect(-X - 1, m.inYf - 1, X + 1, m.floorFront)), penWin), 0, z.floor),
+      { reg: G.diff(G.inter(inner, G.rect(-X - 1, m.floorFront, X + 1, m.inYb + 1)), shaftHole), z0: 0, z1: z.floor },
+      { reg: G.circle(m.track.post2[0], m.track.post2[1], 1.6), z0: z.floor, z1: m.track.postTop },
+      { reg: G.circle(O[0], O[1], m.postR), z0: z.floor, z1: z.camA - 0.4 }, ...guides.map((g) => ({ reg: g, z0: z.floor, z1: z.sprA + m.spring.b })), { reg: pwA.posts, z0: z.floor, z1: z.sprA + m.spring.b }];
+    out.push(part('frame', '外壳和底板', m.body, frame));
+    const plate = G.diff(G.inter(G.rect(-X + 0.3, m.floorFront, X - 0.3, m.inYb - 0.3), G.offset(inner, -0.3)), G.union(shaftHole, notch4));
+    out.push(part('plate', '中隔板', '#cfd3d9', [{ reg: plate, z0: z.plate, z1: z.plate + z.plateT }, { reg: G.circle(O[0], O[1], m.postR), z0: z.plate + z.plateT, z1: z.camB - 0.4 },
+      ...guides.map((g) => ({ reg: g, z0: z.plate + z.plateT, z1: z.sprB + m.spring.b })), { reg: pwB.posts, z0: z.plate + z.plateT, z1: z.sprB + m.spring.b },
+      { reg: G.circle(m.liftPivot[0], m.liftPivot[1], 3), z0: z.plate + z.plateT, z1: z.camC }, { reg: G.circle(m.liftPivot[0], m.liftPivot[1], 1.6), z0: z.camC, z1: m.track.z + 0.4 }, { reg: G.circle(O[0] + m.track.post1[0] * Math.cos(m.track.post1[1] * RAD), O[1] + m.track.post1[0] * Math.sin(m.track.post1[1] * RAD), 1.6), z0: z.plate + z.plateT, z1: m.track.postTop }], null, { explode: 3 }));
+    out.push(part('pawlA', '棘爪 A', '#3d4652', [{ reg: pwA.body, z0: z.sprA + 0.3, z1: z.sprA + m.spring.b - 0.5 }], null, { explode: 0.5 }));
+    out.push(part('pawlB', '棘爪 B', '#3d4652', [{ reg: pwB.body, z0: z.sprB + 0.3, z1: z.sprB + m.spring.b - 0.5 }], null, { explode: 3.5 }));
+    // lid, flat underneath so it prints as it sits. The signature is cut 0.6 mm into its top face, between the crank and the window,
+    // so the lid is one of the parts made for a signature.
+    const sg = m.sign, ck0 = m.crank, holes = G.union(G.circle(0, 0, hole(m.shaftR)), G.circle(ck0[0], ck0[1], hole(m.shaftR))), pt = m.port, portBox = [-X - w + pt.edge, m.inYf - w + pt.edge, X + w - pt.edge, pt.y1], peep = g4rect(portBox[0], portBox[1], portBox[2], portBox[3], pt.r);
+    const spl = signPlace(sol, m), ink = G.unionAll(sol.strokes.map((st) => G.stroke(st.map((q) => [spl.ox + q[0] * spl.k, spl.oy + q[1] * spl.k]), sg.line)));
+    const zPin = z.lid + 1.8, zCut = z.top - sg.cut;
+    out.push(part('lid', '盖板（刻着签名）', m.body, roundTop(z.lid, z.top, [zPin, zCut, zLip, zRoof]).map((q) => ({ reg: G.diff(q.reg, G.unionAll([holes, peep].concat(snCut(q.z0), q.z0 < zPin - 0.01 ? [pins(1.3 + m.fit)] : [], q.z0 > zCut - 0.01 ? [ink] : []))), z0: q.z0, z1: q.z1 })), null, { explode: 8, lid: true, custom: true }));
+    out.push(part('lidInk', '刻线的颜色（只用于显示）', '#161c2b', [{ reg: ink, z0: zCut, z1: zCut + 0.06 }], null, { explode: 8, lid: true, custom: true, ghost: true }));
+
+    // ---- cam shaft (D section) and the three cams: roller-centre path moved inward by the roller radius
+    out.push(part('shaft', '凸轮轴', '#8a929c', [{ reg: G.dshape(0, 0, m.shaftR, m.dFlat), z0: 0.3, z1: z.top }], (s) => ({ x: 0, y: 0, rot: s.phi }), { explode: 0 }));
+    const edge = (pts) => G.diff(G.offset(G.region(pts), -(m.roller + 0.03)), dBore), spin = (s) => ({ x: 0, y: 0, rot: s.phi });
+    out.push(part('camA', '凸轮 A', '#d2691e', [{ reg: edge(sol.camA), z0: z.camA, z1: z.camA + z.camT }], spin, { custom: true, explode: 2 }));
+    out.push(part('camB', '凸轮 B', '#1e8787', [{ reg: edge(sol.camB), z0: z.camB, z1: z.camB + z.camT }], spin, { custom: true, explode: 5 }));
+    // pen lift. Rocker C turns on a pillar at the left; its roller rides on cam C, its other arm carries a pad under the tray.
+    // lift = 0: cam small, tray down, pen resting on the paper; lift = 1: cam large, tray up, carrying the pen by its cap.
+    const Cp = m.liftPivot, rockAng = (lift) => { const rho = m.liftCamR[0] + (m.liftCamR[1] - m.liftCamR[0]) * lift + m.roller, dC = Math.hypot(Cp[0], Cp[1]), a0 = Math.atan2(-Cp[1], -Cp[0]);
+      return a0 - Math.acos((dC * dC + m.liftArm * m.liftArm - rho * rho) / (2 * dC * m.liftArm)); };
+    const g0 = rockAng(0), qMid = [Cp[0] + m.liftArm * Math.cos(rockAng(0.5)), Cp[1] + m.liftArm * Math.sin(rockAng(0.5))], psiC = Math.atan2(qMid[1], qMid[0]);
+    const liftPts = []; for (let q = 0; q < sol.N; q += 2) { const r = m.liftCamR[0] + (m.liftCamR[1] - m.liftCamR[0]) * sol.lift[q], a = psiC - q * TAU / sol.N; liftPts.push([r * Math.cos(a), r * Math.sin(a)]); }
+    out.push(part('camC', '凸轮 C（抬笔）', '#6a4bbf', [{ reg: G.diff(G.region(liftPts), dBore), z0: z.camC, z1: z.camC + z.camT }], spin, { custom: true, explode: 6 }));
+    // Rocker C: lower arm with the roller on cam C; upper arm (above the pen and forearms) ends in a ramp under a tab of the track.
+    // The ramp is drawn as steps; as the rocker turns, the tab rides up it and the whole track rises on its two guide posts.
+    const T = m.track, qL = [m.liftArm, 0], dAng = rockAng(1) - g0, uOf = (f) => (rockAng(f) - g0) / dAng;
+    const trackUp = (s) => T.lift * uOf(s.lift), armUp = (s) => Math.max(0, trackUp(s) - T.gap), penUp = (s) => Math.max(0, armUp(s) - T.gap);
+    const pol = (r, deg) => [O[0] + r * Math.cos(deg * RAD), O[1] + r * Math.sin(deg * RAD)];
+    const band = (cx, cy, r0, r1, a0, a1) => { const pts = [], n = Math.max(2, Math.ceil(Math.abs(a1 - a0) / (2 * RAD))); for (let k = 0; k <= n; k++) { const a = a0 + (a1 - a0) * k / n; pts.push([cx + r1 * Math.cos(a), cy + r1 * Math.sin(a)]); } for (let k = n; k >= 0; k--) { const a = a0 + (a1 - a0) * k / n; pts.push([cx + r0 * Math.cos(a), cy + r0 * Math.sin(a)]); } return G.region(pts); };
+    const Wn = pol(m.L - 12, T.a0), aW = Math.atan2(Wn[1] - Cp[1], Wn[0] - Cp[0]), rW = Math.hypot(Wn[0] - Cp[0], Wn[1] - Cp[1]), locAt = (u) => aW - (g0 + u * dAng), NS = 8;
+    // One piece (the upper arm hangs over the lower one, so it is printed with support under it).
+    const zArm = T.z - 1.8, pivotHole = G.circle(0, 0, 1.6 + m.fit);
+    const rockLow = G.diff(G.unionAll([G.circle(0, 0, 4.8), G.stroke([[0, 0], qL], 2.5), G.circle(qL[0], qL[1], m.roller)]), pivotHole);
+    // The ramp is a real slope. The tab on the track is 2.2 mm round and rides on its leading edge, so the slope starts that far
+    // ahead of the tab's centre; before and after it the top is level.
+    const NG = 24, nose = Math.ceil(2.5 / Math.abs(rW * dAng / NG)), gridA = (j) => locAt(0) + (locAt(1) - locAt(0)) * j / NG, j0 = -8, j1 = NG + nose + 8, rIn2 = rW - 2.6, rOut2 = rW + 2.6;
+    const arcBand = (a, b) => { const pts = []; for (let j = a; j <= b; j++) pts.push([rOut2 * Math.cos(gridA(j)), rOut2 * Math.sin(gridA(j))]); for (let j = b; j >= a; j--) pts.push([rIn2 * Math.cos(gridA(j)), rIn2 * Math.sin(gridA(j))]); return G.region(pts); };
+    const rampArm = G.diff(G.unionAll([G.circle(0, 0, 6), G.stroke([[0, 0], [rW * Math.cos(locAt(0.5)), rW * Math.sin(locAt(0.5))]], 2.4), arcBand(j0, j1)]), pivotHole);
+    const slope = (() => {               // closed wedge: level bottom sunk 0.3 mm into the arm, top rising from the arm's surface to the full lift
+      const pos = [], idx = [], n = j1 - nose + 1, hAt = (j) => T.lift * Math.min(1, Math.max(0, (j - nose) / NG));
+      for (let i = 0; i < n; i++) { const j = nose + i, c = Math.cos(gridA(j)), sn = Math.sin(gridA(j)), zt = T.z + hAt(j) + (i === 0 ? 0.02 : 0); pos.push(rIn2 * c, rIn2 * sn, T.z - 0.3, rOut2 * c, rOut2 * sn, T.z - 0.3, rIn2 * c, rIn2 * sn, zt, rOut2 * c, rOut2 * sn, zt); }
+      const quad = (a, b, c, d) => idx.push(a, b, c, a, c, d);
+      for (let i = 0; i + 1 < n; i++) { const a = 4 * i, b = 4 * (i + 1); quad(a, b, b + 1, a + 1); quad(a + 2, a + 3, b + 3, b + 2); quad(a, a + 2, b + 2, b); quad(a + 1, b + 1, b + 3, a + 3); }
+      quad(0, 1, 3, 2); const e = 4 * (n - 1); quad(e, e + 2, e + 3, e + 1);
+      let mesh = G.place({ pos: new Float32Array(pos), idx: new Uint32Array(idx), open: 0 }, {});
+      if (mesh.volume < 0) { for (let t = 0; t < idx.length; t += 3) { const q = idx[t + 1]; idx[t + 1] = idx[t + 2]; idx[t + 2] = q; } mesh = G.place({ pos: new Float32Array(pos), idx: new Uint32Array(idx), open: 0 }, {}); }
+      return mesh; })();
+    out.push(part('rockC', '抬笔摇臂（带斜坡）', '#6a4bbf', [{ reg: rockLow, z0: z.camC + 0.2, z1: zArm }, { reg: rampArm, z0: zArm, z1: T.z }], (s) => ({ x: Cp[0], y: Cp[1], rot: rockAng(s.lift) }), { explode: 6, extra: [slope] }));
+    // the track: two arc lips either side of a slot for the pin, closed at both ends, a keyhole to let the pin head in, tabs for the posts and the ramp
+    const P1 = pol(T.post1[0], T.post1[1]), P2 = T.post2, r36 = m.L, rIn = r36 - T.slot - T.lip, rOut = r36 + T.slot + T.lip, key = pol(r36, T.a1 - 6);
+    const trackReg = G.diff(G.unionAll([band(O[0], O[1], rIn, rOut, T.a0 * RAD, T.a1 * RAD), G.stroke([pol(rOut - 1, T.a1 - 2), P1], 2.6), G.circle(P1[0], P1[1], 3.4), G.stroke([pol(rOut - 1, Math.atan2(P2[1] - O[1], P2[0] - O[0]) / RAD), P2], 2.6), G.circle(P2[0], P2[1], 4), G.stroke([pol(rIn + 1, T.a0 + 2), Wn], 2.2)]),
+      G.unionAll([band(O[0], O[1], r36 - T.slot, r36 + T.slot, (T.a0 + 4) * RAD, (T.a1 - 4) * RAD), G.circle(key[0], key[1], 3.9), G.circle(P1[0], P1[1], 1.6 + m.fit), G.circle(P2[0], P2[1], 1.6 + m.fit)]));
+    out.push(part('track', '抬笔轨道', '#cfd3d9', [{ reg: trackReg, z0: T.z, z1: T.z + T.t }], (s) => ({ x: 0, y: 0, rot: 0, lift: trackUp(s) }), { explode: 6.5 }));
+
+    // ---- spring barrels: A under rocker A on the floor, B (mirror image) on the plate
+    const barrel = (hand, z0, id, zh, ex) => { const p = SP.part(m.spring, hand); return part(id, zh, '#e0b040', p.slabs.map((s) => ({ reg: at(s.reg, O[0], O[1]), z0: s.z0 + z0, z1: s.z1 + z0 })), null, { explode: ex, spring: true }); };
+    out.push(barrel('A', z.sprA, 'sprA', '发条盒 A', 0.5)); out.push(barrel('B', z.sprB, 'sprB', '发条盒 B', 3.5));
+
+    // ---- rockers: arm to the elbow, follower arm with the roller pin, hex eye that sits on the spring boss
+    const hexHole = (() => { const r = (m.spring.hexAF + 0.3) / Math.sqrt(3), pts = []; for (let i = 0; i < 6; i++) pts.push([r * Math.cos((30 + 60 * i) * RAD), r * Math.sin((30 + 60 * i) * RAD)]); return G.region(pts); })();
+    const rocker = (mirror) => {
+      const q = [cfg.rf * Math.cos(D.kapA), cfg.rf * Math.sin(D.kapA)];
+      let body = G.diff(G.unionAll([G.stroke([[0, 0], [m.L, 0]], m.armW / 2), G.circle(0, 0, m.eyeR), G.circle(m.L, 0, m.elbowR), G.stroke([[0, 0], q], 2.6), G.circle(q[0], q[1], 3.4)]), G.union(hexHole, G.circle(m.L, 0, hole(m.jointR))));
+      let pin = G.circle(q[0], q[1], m.roller);
+      if (mirror) { body = G.transform(body, { mirror: true }); pin = G.transform(pin, { mirror: true }); }
+      return { body, pin };
+    };
+    const rA = rocker(false), rB = rocker(true);
+    out.push(part('rockA', '摇臂 A', '#d2691e', [{ reg: rA.body, z0: z.rockA, z1: z.rockA + z.rockT }, { reg: rA.pin, z0: z.rockA + z.rockT, z1: z.camA + z.camT + 0.4 }], (s) => ({ x: O[0], y: O[1], rot: s.thA }), { explode: 1 }));
+    out.push(part('rockB', '摇臂 B', '#1e8787', [{ reg: rB.body, z0: z.rockB, z1: z.rockB + z.rockT }, { reg: rB.pin, z0: z.rockB + z.rockT, z1: z.camB + z.camT + 0.4 }], (s) => ({ x: O[0], y: O[1], rot: s.thB }), { explode: 4 }));
+
+    // ---- forearms (elbow at the local origin, pen ring at (L, 0)), elbow pins, pen tube
+    const fore = G.diff(G.unionAll([G.stroke([[0, 0], [m.L, 0]], m.armW / 2), G.circle(0, 0, m.elbowR), G.circle(m.L, 0, m.ringOut)]), G.union(G.circle(0, 0, hole(m.jointR)), G.circle(m.L, 0, hole(m.tubeR))));
+    const zfA = z.rockA + z.rockT + 0.6, zfB = z.rockB + z.rockT + 0.6;
+    out.push(part('foreA', '前臂 A', '#e39a5f', [{ reg: fore, z0: zfA, z1: zfA + z.linkT }], (s) => ({ x: s.EA[0], y: s.EA[1], rot: s.thB }), { explode: 1.5 }));
+    out.push(part('foreB', '前臂 B', '#5fb0b0', [{ reg: fore, z0: zfB, z1: zfB + z.linkT }], (s) => ({ x: s.EB[0], y: s.EB[1], rot: s.thA, lift: armUp(s) }), { explode: 4.5 }));
+    const pinSlabs = (z0, z1) => [{ reg: G.circle(0, 0, m.jointR), z0, z1 }, { reg: G.circle(0, 0, 3), z0: z0 - 0.8, z1: z0 }];
+    out.push(part('pinA', '肘销 A', '#8a929c', pinSlabs(z.rockA, zfA + z.linkT), (s) => ({ x: s.EA[0], y: s.EA[1], rot: 0 }), { explode: 1 }));
+    // pin B is fixed in forearm B and slides up and down in rocker B's eye; its head sits just above the track lips
+    out.push(part('pinB', '肘销 B（带头）', '#8a929c', [{ reg: G.circle(0, 0, m.jointR), z0: z.rockB - 2.8, z1: T.z + T.t + T.gap }, { reg: G.circle(0, 0, 3.4), z0: T.z + T.t + T.gap, z1: T.z + T.t + T.gap + 1.3 }], (s) => ({ x: s.EB[0], y: s.EB[1], rot: 0, lift: armUp(s) }), { explode: 4.6 }));
+    const bore = G.circle(0, 0, m.tubeBore), zCol = zfB + z.linkT + T.gap;
+    out.push(part('tube', '笔筒', '#6a4bbf', [{ reg: G.circle(0, 0, 1.2), z0: 0, z1: 2.5 }, { reg: G.circle(0, 0, m.tubeBore - 0.3), z0: 2.5, z1: 4 }, { reg: G.diff(G.circle(0, 0, m.tubeR), bore), z0: 4, z1: zCol },
+      { reg: G.diff(G.circle(0, 0, 7), bore), z0: zCol, z1: zCol + 1.5 }], (s) => ({ x: s.P[0], y: s.P[1], rot: 0, lift: penUp(s) }), { explode: 4.7 }));
+
+    // ---- gear train on top: crank pinion -> compound wheel -> cam gear, 3 x 3 = 9 crank turns per signature
+    const big = PT.gear(m.zBig, m.gearM, 0.1), small = PT.gear(m.zSmall, m.gearM, 0.1), cp = m.compound, ck = m.crank, round = G.circle(0, 0, hole(m.shaftR));
+    out.push(part('gearCam', '凸轮轴齿轮', '#8a929c', [{ reg: G.diff(big, dBore), z0: z.gear1, z1: z.gear1 + 4 }], spin, { explode: 7, gear: true }));
+    out.push(part('gearMid', '过桥齿轮', '#a7adb6', [{ reg: G.diff(small, round), z0: z.gear1, z1: z.gear2 }, { reg: G.diff(big, round), z0: z.gear2, z1: z.gear2 + 4 }],
+      (s) => ({ x: cp[0], y: cp[1], rot: -3 * s.phi + Math.PI / m.zSmall }), { explode: 7.3, gear: true }));
+    // crank: pinion, shaft, arm and knob in one piece (printed pinion down, with support under the arm)
+    const hz = z.top + 1.2, hl = 18, kr = 7.5, dome = (cx, cy, r, z0, z1, R) => { const list = [{ reg: G.circle(cx, cy, r, 64), z0, z1: z1 - R, soft: true }]; for (let k = 0; k < 8; k++) { const a0 = k * 11.25 * RAD, a1 = (k + 1) * 11.25 * RAD; list.push({ reg: G.circle(cx, cy, r - R * (1 - Math.cos(a0)), 64), z0: z1 - R + R * Math.sin(a0), z1: z1 - R + R * Math.sin(a1), soft: true }); } return list; };
+    const armReg = G.unionAll([G.circle(0, 0, 6.5, 48), G.stroke([[0, 0], [hl, 0]], 5), G.circle(hl, 0, kr, 64)]);
+    out.push(part('gearCrank', '摇柄和小齿轮', m.accent, [{ reg: small, z0: z.gear2, z1: z.gear2 + 4 }, { reg: G.circle(0, 0, m.shaftR), z0: z.gear2 + 4, z1: hz }, { reg: armReg, z0: hz, z1: hz + 5.2, soft: true }, ...dome(hl, 0, kr - 0.15, hz + 5.2, hz + 19, 4)],
+      (s) => ({ x: ck[0], y: ck[1], rot: 9 * s.phi }), { explode: 9, gear: true }));
+    out.push(part('postMid', '过桥齿轮的轴', '#cfd3d9', [{ reg: G.circle(cp[0], cp[1], m.shaftR), z0: z.gear1 - 0.6, z1: z.lid }], null, { explode: 7 }));
+    return out;
+  }
+  // several closed shells in one mesh (a slicer unites them)
+  function join(list) { let np = 0, ni = 0; for (const q of list) { np += q.pos.length; ni += q.idx.length; } const pos = new Float32Array(np), idx = new Uint32Array(ni); let op = 0, oi = 0, open = 0;
+    for (const q of list) { pos.set(q.pos, op); for (let i = 0; i < q.idx.length; i++) idx[oi + i] = q.idx[i] + op / 3; op += q.pos.length; oi += q.idx.length; open += q.open || 0; } return G.place({ pos, idx, open }, {}); }
+  function mesh(p) { if (!p.mesh) p.mesh = p.extra ? join([G.solid(p.slabs)].concat(p.extra)) : G.solid(p.slabs); return p.mesh; }
+  function size(m) { m = m || M; return { x: 2 * (m.inX + m.wall), y: m.inYb - m.inYf + 2 * m.wall, z: m.z.top }; }
+
+  // where the signature goes on the lid: scaled to fit sign.w x sign.h, its right edge and its foot lined up with the window
+  const signPlace = (sol, m) => { m = m || M; const b = sol.size, sg = m.sign, pb = portBox(m), k = Math.min(sg.w / Math.max(b.w, 1), sg.h / Math.max(b.h, 1)); return { k, ox: pb[2] - sg.inset - b.x1 * k, oy: pb[3] + sg.above - b.y0 * k }; };
+  const portBox = (m) => { m = m || M; return [-m.inX - m.wall + m.port.edge, m.inYf - m.wall + m.port.edge, m.inX + m.wall - m.port.edge, m.port.y1]; };
+  return { M, cfgOf, solve, build, mesh, join, size, portBox, signPlace };
+});

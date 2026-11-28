@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>一笔画盒子 · 签名机试验版</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* 和前两页同一套制图桌配色。左边是写字板，右边是三片凸轮带着笔写字的机器。 */
+:root{
+  --bg:#eceee9; --panel:#ffffff; --panel2:#f5f6f2; --fg:#1b2129; --muted:#66707d; --line:#d3d7d0; --grid:#e1e4dc;
+  --g1:#d2691e; --g1-fill:rgba(210,105,30,.14); --g2:#1e8787; --g2-fill:rgba(30,135,135,.14); --trace:#6a4bbf; --drawn:#8a929c;
+  --warn:#b4541a; --ok:#2a7f4f; --focus:#2b6cb0;
+  --font:'IBM Plex Sans','PingFang SC','Hiragino Sans GB','Microsoft YaHei',system-ui,sans-serif;
+  --mono:'IBM Plex Mono','PingFang SC',Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){ :root{
+  --bg:#14181d; --panel:#1c2229; --panel2:#222a32; --fg:#e4e8ec; --muted:#98a2ae; --line:#2b333c; --grid:#232a32;
+  --g1:#f08a3c; --g1-fill:rgba(240,138,60,.16); --g2:#3fb5b5; --g2-fill:rgba(63,181,181,.16); --trace:#a58cf0; --drawn:#6f7985;
+  --warn:#f0a060; --ok:#5fc48a; --focus:#7db3ea; color-scheme:dark } }
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:14px;line-height:1.5}
+.app{display:flex;flex-direction:column;gap:12px;padding:14px 16px 28px;max-width:1400px;margin:0 auto}
+header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+header h1{font-size:18px;font-weight:600;margin:0}
+header p{margin:0;color:var(--muted);font-size:13px}
+header a{color:var(--muted);font-size:13px;margin-left:auto}
+.io{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+@media (max-width:900px){ .io{grid-template-columns:minmax(0,1fr)} }
+.box{background:var(--panel);border:1px solid var(--line);border-radius:6px;position:relative;min-width:0;overflow:hidden}
+.box h2{position:absolute;left:10px;top:8px;margin:0;font-size:11px;letter-spacing:.08em;color:var(--muted);font-weight:600;pointer-events:none;z-index:1}
+.box .hint{position:absolute;right:10px;top:8px;font-size:12px;color:var(--muted);pointer-events:none;z-index:1}
+canvas{display:block;width:100%;touch-action:none}
+#inCv{cursor:crosshair}
+.legend{position:absolute;left:10px;bottom:8px;display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);pointer-events:none}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.bar{display:flex;gap:10px 16px;align-items:center;flex-wrap:wrap}
+.grp{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px}
+.grp b{font-family:var(--mono);font-weight:500;color:var(--fg);min-width:20px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden;background:var(--panel)}
+.seg button{font:inherit;font-size:13px;color:var(--fg);background:none;border:0;border-left:1px solid var(--line);padding:5px 10px;cursor:pointer}
+.seg button:first-child{border-left:0}
+.seg button[aria-pressed="true"]{background:var(--fg);color:var(--bg)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+input[type=range]{width:150px}
+.status{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.status div{background:var(--panel);padding:8px 12px}
+.status small{display:block;color:var(--muted);font-size:12px}
+.status b{font-family:var(--mono);font-weight:500;font-size:15px;font-variant-numeric:tabular-nums}
+.msg{font-size:13px;min-height:1.5em}
+.msg.warn{color:var(--warn)} .msg.ok{color:var(--ok)}
+details{font-size:13px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 12px}
+details summary{cursor:pointer;color:var(--muted)}
+table{border-collapse:collapse;width:100%;margin-top:8px;font-size:13px}
+th,td{text-align:left;padding:5px 10px 5px 0;border-top:1px solid var(--line)}
+th{color:var(--muted);font-weight:500;border-top:0}
+td.num{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.note{font-size:12px;color:var(--muted)}
+
+.meter{height:8px;border-radius:4px;background:var(--panel2);border:1px solid var(--line);overflow:hidden;display:flex;margin-top:6px}
+.meter i{display:block;height:100%}
+button.b{font:inherit;color:var(--fg);background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:5px 12px;cursor:pointer}
+button.b:hover{border-color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>签名机 · 三片凸轮试验版</h1>
+    <p>写几笔，看三片凸轮转一圈能不能把它写出来。这一页只算凸轮和笔的运动，还没有零件文件。</p>
+    <a href="index.html">凸轮版（一笔画，有零件）</a>
+  </header>
+
+  <div class="io">
+    <section class="box">
+      <h2>写字板</h2>
+      <div class="hint">可以写很多笔，每次落笔到抬笔算一笔</div>
+      <canvas id="inCv" aria-label="写字板"></canvas>
+      <div class="legend"><span><i style="background:var(--drawn)"></i>你写的</span><span><i style="background:var(--trace)"></i>机器写的</span><span><i style="background:var(--line)"></i>抬着笔走的路</span></div>
+    </section>
+    <section class="box">
+      <h2>机器（俯视透视）</h2>
+      <div class="hint" id="penHint">左右拖动可以手动摇</div>
+      <canvas id="outCv" aria-label="机器俯视图" style="cursor:grab"></canvas>
+      <div class="legend"><span><i style="background:var(--g1)"></i>凸轮 A：左右</span><span><i style="background:var(--g2)"></i>凸轮 B：前后</span><span><i style="background:var(--trace)"></i>凸轮 C：抬笔</span></div>
+    </section>
+  </div>
+
+  <div class="bar">
+    <div class="grp">示例<div class="seg" id="demoSeg"><button data-d="wang">王</button><button data-d="hi">Hi</button><button data-d="yao">Yao</button><button data-d="sign">花体签名</button></div></div>
+    <button class="b" id="undo">撤销一笔</button>
+    <button class="b" id="clear">清空</button>
+    <div class="grp">字最大写到<input id="size" type="range" min="35" max="95" step="5" value="95" aria-label="书写宽度上限"><b id="sizeL">95</b> mm</div>
+    <div class="grp">播放一遍<input id="period" type="range" min="6" max="40" step="1" value="16" aria-label="播放时长"><b id="periodL">16</b> 秒</div>
+  </div>
+
+  <div class="status" id="status"></div>
+  <div class="msg" id="msg"></div>
+
+  <details open>
+    <summary>这一圈凸轮够不够用</summary>
+    <div class="note" style="padding-top:8px" id="capNote"></div>
+    <div class="meter" aria-hidden="true"><i id="mLift" style="background:var(--trace)"></i><i id="mMove" style="background:var(--g2)"></i></div>
+    <p class="note">紫色是抬笔和落笔占掉的凸轮角度（每一笔固定两小段，这期间笔不能横向移动）。青色是走笔的吃力程度：压力角越接近 50°，条越满。两段加起来到头，就是这三片凸轮一圈能写的极限。</p>
+  </details>
+</div>
+
+<script src="js/core.js"></script>
+<script src="js/sign.js"></script>
+<script src="js/sign_app.js"></script>
+</body>
+</html>
