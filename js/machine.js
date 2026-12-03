@@ -13,10 +13,15 @@
   const TAU = Math.PI * 2, RAD = Math.PI / 180;
 
   const M = {
-    write: 35, L: 36, swing: 40, d: 24, rfRatio: 0.485, beta: 68, roller: 2.5,
+    write: 35, L: 36, swing: 40, d: 24, rfRatio: 0.485, beta: 68,
+    // the three followers: a teardrop standing on each rocker. Only its tip (radius r) touches the cam, and a cam cannot hold
+    // a bump sharper than the thing that rides on it, so the tip is thin; the round back (radius `back`, `len` behind the tip) is
+    // there for strength. With the 5 mm round pin this replaced, the looping demo was drawn up to 1 mm off.
+    nose: { r: 0.8, back: 2.5, len: 4.5 },
     shaftR: 3, dFlat: 1.0, fit: 0.25, postR: 2.3, jointR: 1.5, armW: 6, eyeR: 6.5, elbowR: 4.5,
     tubeR: 5, tubeBore: 3.95, ringOut: 7.8,
-    wall: 2.4, inX: 47, inYf: -101, inYb: 29, floorFront: -50,
+    // inYb: the cams reach 28.7 mm from the shaft now that the follower tip is thin (27.2 with the 5 mm pin), so the back wall stands 1 mm further out
+    wall: 2.4, inX: 47, inYf: -101, inYb: 30, floorFront: -50,
     // the case: a plain soft-cornered box with its top edge rounded over; a rounded-rectangle window over the writing area and the signature cut straight into the lid
     cornerR: 14, accent: '#c8894a', body: '#27324a',
     topR: 4, sign: { w: 30, h: 10, above: 4.5, inset: 2, cut: 0.6, line: 0.45 }, port: { edge: 11, y1: -46, r: 12 },
@@ -26,7 +31,16 @@
     floorWin: [-41, -96.5, 35, -53.5, 10],   // opening in the floor over the paper: as large as the front of the box allows (the guide post stands to its right)
     // lid snaps: spring arms stand up just inside the walls and click into blind pockets under the lid. [wall, position along it]
     snap: { w: 6, t: 1.4, g: 1.4, barb: 0.6, len: 14, at: [['L', 0], ['R', -30], ['F', 0], ['B', -20]] },
-    liftPivot: [-36, -30], liftArm: 30.6, liftCamR: [14.5, 18],
+    // cam C (pen lift): its two radii. A smaller step makes the ramp on rocker C steeper (now 34 deg) and the pen quicker off the paper;
+    // larger radii put the nose further round the cam from the line pivot - shaft, where the cam can push it properly.
+    liftPivot: [-36, -30], liftArm: 30.6, liftCamR: [17.5, 20],
+    // how rocker C moves (see liftCurve): pressure angle allowed while cam C pushes it up; how close the nose may come to keeping pace
+    // with the cam's edge (at 1 the flank of the cam would be a radial wall, beyond it a hook); share of the first gap (track.gap)
+    // taken up over the last preDeg of a stroke; degrees of cam turn for coming down; smoothing (deg)
+    liftLaw: { alpha: 40, pace: 0.9, pre: 0.7, preDeg: 3, fallDeg: 4.5, smooth: 0.4 },
+    // which way rocker C's nose points, in degrees from its arm towards the cam. Cam C has steps, so it touches the tip anywhere from
+    // 10 deg (coming down a step) to 129 (being pushed up one); the nose points at the middle of that and its back stays clear of both.
+    liftNose: 70,
     // pen lift at the elbow: pin B has a head that runs in an arc track centred on the pivot; a ramp on rocker C raises the track
     track: { a0: -100, a1: 10, slot: 1.8, lip: 3.2, z: 47.6, t: 1.4, lift: 3.0, gap: 0.3, post1: [44.6, 17], post2: [39, -53.5], postTop: 53 },
     spring: { t: 0.9, b: 8, turns: 3.6, hubR: 4.6, boreR: 2.6, hexAF: 7.8, bossH: 4.4, swing: 80, need: 5.4, ringGap: 3.4, teeth: 48, ringW: 1.8, toothH: 0.8, useTeeth: 9 },
@@ -37,6 +51,59 @@
   const cfgOf = (m) => Object.assign({}, C.CFG, { L: m.L, swing: m.swing, O: [0, -m.d], rf: m.rfRatio * m.d, eta: [m.beta - m.swing, m.beta + m.swing], maxDraw: m.write,
     box: [m.win[0] + m.tubeR + 1, m.win[1] + m.tubeR + 1, m.win[2] - m.tubeR - 1, m.win[3] - m.tubeR - 1] });   // the pen tube has to stay inside the window in the floor
   const solve = (raw, m) => S.solve(raw, { cfg: cfgOf(m || M), maxSize: (m || M).write });
+  // outline of a follower nose: centre of the tip at the origin, pointing along +x (at the cam). The flanks are the common
+  // tangents of tip and back, so the tip stays round for 90 deg - asin((back - r) / len) either side of the axis (68 deg here;
+  // the solver keeps the pressure angle, which is where on the tip the cam touches, under 50).
+  function nosePts(m) {
+    const ns = (m || M).nose, a0 = Math.PI / 2 - Math.asin((ns.back - ns.r) / ns.len), pts = [], n = 14;
+    for (let k = 0; k <= n; k++) { const a = -a0 + 2 * a0 * k / n; pts.push([ns.r * Math.cos(a), ns.r * Math.sin(a)]); }
+    for (let k = 0; k <= 2 * n; k++) { const a = a0 + (TAU - 2 * a0) * k / (2 * n); pts.push([-ns.len + ns.back * Math.cos(a), ns.back * Math.sin(a)]); }
+    return pts;
+  }
+
+  // ---------------------------------------------------------------- pen lift: rocker C on cam C
+  // Rocker C turns on the pillar at liftPivot; the nose at the end of its lower arm rides on cam C. u says how far it has turned:
+  // 0 = pen resting on the paper, 1 = fully up. liftCamR are the radii of the cam itself, so the centre of the nose tip is that
+  // far plus the tip radius from the shaft.
+  function liftGeo(m) {
+    m = m || M; const Cp = m.liftPivot, arm = m.liftArm, r = m.nose.r, dC = Math.hypot(Cp[0], Cp[1]), a0 = Math.atan2(-Cp[1], -Cp[0]);
+    const angAt = (rho) => a0 - Math.acos((dC * dC + arm * arm - rho * rho) / (2 * dC * arm)), g0 = angAt(m.liftCamR[0] + r), dAng = angAt(m.liftCamR[1] + r) - g0;
+    const ang = (u) => g0 + u * dAng, tip = (u) => { const g = ang(u); return [Cp[0] + arm * Math.cos(g), Cp[1] + arm * Math.sin(g)]; };
+    // The fastest the rocker may be pushed up, in u per degree of cam turn. Two limits on k = arm * d(rocker angle)/d(cam angle) / rho:
+    // the pressure angle (the rule of core.timing, |k| <= x tan(limit) + sign(k) c), and the nose must not travel round the shaft as
+    // fast as the cam's edge does (|k c| <= pace), or the cam would need a hook to push it.
+    const rate = (u, deg, pace) => { const g = ang(u), ex = Math.cos(g), ey = Math.sin(g), q = tip(u), rho = Math.hypot(q[0], q[1]), c = (ex * q[0] + ey * q[1]) / rho, x = Math.abs(q[0] * ey - q[1] * ex) / rho;
+      return Math.max(1e-3, Math.min(x * Math.tan(deg * RAD) + Math.sign(dAng) * c, pace / Math.max(1e-6, Math.abs(c)))) * rho / (arm * Math.abs(dAng)) * RAD; };
+    return { Cp, arm, r, g0, dAng, ang, tip, rate };
+  }
+  // How far rocker C has to be turned at each of the sol.N cam steps. The solver's own curve (sol.lift) takes the pen from the
+  // paper to fully up within the 5 degrees the arm stands still at the end of a stroke. No cam can do that - in 5 degrees its edge
+  // moves 1.5 mm past the follower - and a cam cut to that curve lifted the pen 12 degrees early and put it down late, so
+  // half of a many-stroke signature was never written. Instead:
+  //  - while the last few degrees of a stroke are written, take up most of the first of the two gaps (track.gap); nothing moves yet;
+  //  - from the end of the stroke climb as fast as the pressure angle allows: the pen leaves the paper well within the pause and
+  //    goes on rising while the arm travels to the next stroke;
+  //  - come down during the pause before the next stroke, landing before the arm starts to move.
+  function liftCurve(sol, m) {
+    m = m || M; const N = sol.N, step = 360 / N, T = m.track, L = m.liftLaw, lg = liftGeo(m), down = Array.from(sol.lift, (v) => v < 0.002), U = new Float64Array(N);
+    if (!down.includes(true) || !down.includes(false)) return U;
+    const uPre = L.pre * T.gap / T.lift, until = new Float64Array(N), toEnd = new Float64Array(N), rise = new Float64Array(N);
+    for (let k = 2 * N - 1, nd = -1, nu = -1; k >= 0; k--) { const i = k % N; if (down[i]) nd = k; else nu = k; if (nd >= 0) until[i] = (nd - k) * step; if (nu >= 0) toEnd[i] = (nu - k) * step; }
+    for (let k = 0, u = uPre; k < 2 * N; k++) { const i = k % N; if (down[i]) u = uPre; else { u = Math.min(1, u + lg.rate(u, L.alpha, L.pace) * step); rise[i] = u; } }
+    for (let i = 0; i < N; i++) {
+      if (down[i]) { const t = 1 - toEnd[i] / L.preDeg; U[i] = t > 0 ? uPre * t * t * (3 - 2 * t) : 0; }
+      else U[i] = Math.min(rise[i], until[i] / L.fallDeg);
+    }
+    return Float64Array.from(C.smooth1(Array.from(U), L.smooth / step));
+  }
+  // path of the centre of rocker C's nose tip as cam C sees it (what camA / camB are for the other two)
+  function liftPitch(sol, m, U) {
+    m = m || M; U = U || liftCurve(sol, m); const lg = liftGeo(m), N = sol.N, pts = [];
+    for (let q = 0; q < N; q++) { const p = lg.tip(U[q]), a = -q * TAU / N, cs = Math.cos(a), sn = Math.sin(a); pts.push([p[0] * cs - p[1] * sn, p[0] * sn + p[1] * cs]); }
+    return pts;
+  }
+  // u at a state from sign.stateAt; a bare pose with only .lift set (0..1) is taken as u itself
+  const liftAt = (sol, U, s) => { if (s.index == null) return s.lift || 0; const N = sol.N, f = ((s.index % N) + N) % N, i = Math.floor(f) % N, g = f - Math.floor(f); return U[i] * (1 - g) + U[(i + 1) % N] * g; };
 
   const part = (id, zh, color, slabs, pose, extra) => Object.assign({ id, file: id, zh, color, slabs, pose: pose || (() => ({ x: 0, y: 0, rot: 0 })), moving: !!pose, custom: false, explode: 0 }, extra || {});
   const at = (reg, x, y) => G.transform(reg, { x, y });
@@ -114,28 +181,27 @@
     out.push(part('lid', '盖板（刻着签名）', m.body, roundTop(z.lid, z.top, [zPin, zCut, zLip, zRoof]).map((q) => ({ reg: G.diff(q.reg, G.unionAll([holes, peep].concat(snCut(q.z0), q.z0 < zPin - 0.01 ? [pins(1.3 + m.fit)] : [], q.z0 > zCut - 0.01 ? [ink] : []))), z0: q.z0, z1: q.z1 })), null, { explode: 8, lid: true, custom: true }));
     out.push(part('lidInk', '刻线的颜色（只用于显示）', '#161c2b', [{ reg: ink, z0: zCut, z1: zCut + 0.06 }], null, { explode: 8, lid: true, custom: true, ghost: true }));
 
-    // ---- cam shaft (D section) and the three cams: roller-centre path moved inward by the roller radius
+    // ---- cam shaft (D section) and the three cams. A and B: the path of the follower tip's centre moved inward by the tip radius
     out.push(part('shaft', '凸轮轴', '#8a929c', [{ reg: G.dshape(0, 0, m.shaftR, m.dFlat), z0: 0.3, z1: z.top }], (s) => ({ x: 0, y: 0, rot: s.phi }), { explode: 0 }));
-    const edge = (pts) => G.diff(G.offset(G.region(pts), -(m.roller + 0.03)), dBore), spin = (s) => ({ x: 0, y: 0, rot: s.phi });
+    const edge = (pts) => G.diff(G.offset(G.region(pts), -(m.nose.r + 0.03)), dBore), spin = (s) => ({ x: 0, y: 0, rot: s.phi });
     out.push(part('camA', '凸轮 A', '#d2691e', [{ reg: edge(sol.camA), z0: z.camA, z1: z.camA + z.camT }], spin, { custom: true, explode: 2 }));
     out.push(part('camB', '凸轮 B', '#1e8787', [{ reg: edge(sol.camB), z0: z.camB, z1: z.camB + z.camT }], spin, { custom: true, explode: 5 }));
-    // pen lift. Rocker C turns on a pillar at the left; its roller rides on cam C, its other arm carries a pad under the tray.
-    // lift = 0: cam small, tray down, pen resting on the paper; lift = 1: cam large, tray up, carrying the pen by its cap.
-    const Cp = m.liftPivot, rockAng = (lift) => { const rho = m.liftCamR[0] + (m.liftCamR[1] - m.liftCamR[0]) * lift + m.roller, dC = Math.hypot(Cp[0], Cp[1]), a0 = Math.atan2(-Cp[1], -Cp[0]);
-      return a0 - Math.acos((dC * dC + m.liftArm * m.liftArm - rho * rho) / (2 * dC * m.liftArm)); };
-    const g0 = rockAng(0), qMid = [Cp[0] + m.liftArm * Math.cos(rockAng(0.5)), Cp[1] + m.liftArm * Math.sin(rockAng(0.5))], psiC = Math.atan2(qMid[1], qMid[0]);
-    const liftPts = []; for (let q = 0; q < sol.N; q += 2) { const r = m.liftCamR[0] + (m.liftCamR[1] - m.liftCamR[0]) * sol.lift[q], a = psiC - q * TAU / sol.N; liftPts.push([r * Math.cos(a), r * Math.sin(a)]); }
-    out.push(part('camC', '凸轮 C（抬笔）', '#6a4bbf', [{ reg: G.diff(G.region(liftPts), dBore), z0: z.camC, z1: z.camC + z.camT }], spin, { custom: true, explode: 6 }));
-    // Rocker C: lower arm with the roller on cam C; upper arm (above the pen and forearms) ends in a ramp under a tab of the track.
+    // pen lift. Rocker C turns on a pillar at the left; the nose of its lower arm rides on cam C, its upper arm raises the track.
+    // Cam C is cut like the other two: the path the nose tip has to take (liftPitch), moved inward by the tip radius.
+    const lg = liftGeo(m), liftU = liftCurve(sol, m), uAt = (s) => liftAt(sol, liftU, s), Cp = lg.Cp, g0 = lg.g0, dAng = lg.dAng;
+    out.push(part('camC', '凸轮 C（抬笔）', '#6a4bbf', [{ reg: edge(liftPitch(sol, m, liftU)), z0: z.camC, z1: z.camC + z.camT }], spin, { custom: true, explode: 6 }));
+    // Rocker C: lower arm with the nose on cam C; upper arm (above the pen and forearms) ends in a ramp under a tab of the track.
     // The ramp is drawn as steps; as the rocker turns, the tab rides up it and the whole track rises on its two guide posts.
-    const T = m.track, qL = [m.liftArm, 0], dAng = rockAng(1) - g0, uOf = (f) => (rockAng(f) - g0) / dAng;
-    const trackUp = (s) => T.lift * uOf(s.lift), armUp = (s) => Math.max(0, trackUp(s) - T.gap), penUp = (s) => Math.max(0, armUp(s) - T.gap);
+    const T = m.track, qL = [m.liftArm, 0], camSide = dAng < 0 ? 1 : -1;   // which side of the arm the cam is on (+1: left of it, looking from the pivot)
+    const trackUp = (s) => T.lift * uAt(s), armUp = (s) => Math.max(0, trackUp(s) - T.gap), penUp = (s) => Math.max(0, armUp(s) - T.gap);
     const pol = (r, deg) => [O[0] + r * Math.cos(deg * RAD), O[1] + r * Math.sin(deg * RAD)];
     const band = (cx, cy, r0, r1, a0, a1) => { const pts = [], n = Math.max(2, Math.ceil(Math.abs(a1 - a0) / (2 * RAD))); for (let k = 0; k <= n; k++) { const a = a0 + (a1 - a0) * k / n; pts.push([cx + r1 * Math.cos(a), cy + r1 * Math.sin(a)]); } for (let k = n; k >= 0; k--) { const a = a0 + (a1 - a0) * k / n; pts.push([cx + r0 * Math.cos(a), cy + r0 * Math.sin(a)]); } return G.region(pts); };
     const Wn = pol(m.L - 12, T.a0), aW = Math.atan2(Wn[1] - Cp[1], Wn[0] - Cp[0]), rW = Math.hypot(Wn[0] - Cp[0], Wn[1] - Cp[1]), locAt = (u) => aW - (g0 + u * dAng), NS = 8;
     // One piece (the upper arm hangs over the lower one, so it is printed with support under it).
     const zArm = T.z - 1.8, pivotHole = G.circle(0, 0, 1.6 + m.fit);
-    const rockLow = G.diff(G.unionAll([G.circle(0, 0, 4.8), G.stroke([[0, 0], qL], 2.5), G.circle(qL[0], qL[1], m.roller)]), pivotHole);
+    // the arm runs to the back of the nose, so the nose stands clear of it on the cam's side
+    const noseAng = camSide * m.liftNose * RAD, noseBack = [qL[0] - m.nose.len * Math.cos(noseAng), -m.nose.len * Math.sin(noseAng)];
+    const rockLow = G.diff(G.unionAll([G.circle(0, 0, 4.8), G.stroke([[0, 0], noseBack], m.nose.back), G.transform(G.region(nosePts(m)), { rot: noseAng, x: qL[0], y: 0 })]), pivotHole);
     // The ramp is a real slope. The tab on the track is 2.2 mm round and rides on its leading edge, so the slope starts that far
     // ahead of the tab's centre; before and after it the top is level.
     const NG = 24, nose = Math.ceil(2.5 / Math.abs(rW * dAng / NG)), gridA = (j) => locAt(0) + (locAt(1) - locAt(0)) * j / NG, j0 = -8, j1 = NG + nose + 8, rIn2 = rW - 2.6, rOut2 = rW + 2.6;
@@ -150,7 +216,7 @@
       let mesh = G.place({ pos: new Float32Array(pos), idx: new Uint32Array(idx), open: 0 }, {});
       if (mesh.volume < 0) { for (let t = 0; t < idx.length; t += 3) { const q = idx[t + 1]; idx[t + 1] = idx[t + 2]; idx[t + 2] = q; } mesh = G.place({ pos: new Float32Array(pos), idx: new Uint32Array(idx), open: 0 }, {}); }
       return mesh; })();
-    out.push(part('rockC', '抬笔摇臂（带斜坡）', '#6a4bbf', [{ reg: rockLow, z0: z.camC + 0.2, z1: zArm }, { reg: rampArm, z0: zArm, z1: T.z }], (s) => ({ x: Cp[0], y: Cp[1], rot: rockAng(s.lift) }), { explode: 6, extra: [slope] }));
+    out.push(part('rockC', '抬笔摇臂（带斜坡）', '#6a4bbf', [{ reg: rockLow, z0: z.camC + 0.2, z1: zArm }, { reg: rampArm, z0: zArm, z1: T.z }], (s) => ({ x: Cp[0], y: Cp[1], rot: lg.ang(uAt(s)) }), { explode: 6, extra: [slope] }));
     // the track: two arc lips either side of a slot for the pin, closed at both ends, a keyhole to let the pin head in, tabs for the posts and the ramp
     const P1 = pol(T.post1[0], T.post1[1]), P2 = T.post2, r36 = m.L, rIn = r36 - T.slot - T.lip, rOut = r36 + T.slot + T.lip, key = pol(r36, T.a1 - 6);
     const trackReg = G.diff(G.unionAll([band(O[0], O[1], rIn, rOut, T.a0 * RAD, T.a1 * RAD), G.stroke([pol(rOut - 1, T.a1 - 2), P1], 2.6), G.circle(P1[0], P1[1], 3.4), G.stroke([pol(rOut - 1, Math.atan2(P2[1] - O[1], P2[0] - O[0]) / RAD), P2], 2.6), G.circle(P2[0], P2[1], 4), G.stroke([pol(rIn + 1, T.a0 + 2), Wn], 2.2)]),
@@ -161,12 +227,13 @@
     const barrel = (hand, z0, id, zh, ex) => { const p = SP.part(m.spring, hand); return part(id, zh, '#e0b040', p.slabs.map((s) => ({ reg: at(s.reg, O[0], O[1]), z0: s.z0 + z0, z1: s.z1 + z0 })), null, { explode: ex, spring: true }); };
     out.push(barrel('A', z.sprA, 'sprA', '发条盒 A', 0.5)); out.push(barrel('B', z.sprB, 'sprB', '发条盒 B', 3.5));
 
-    // ---- rockers: arm to the elbow, follower arm with the roller pin, hex eye that sits on the spring boss
+    // ---- rockers: arm to the elbow, follower arm with the nose that rides on the cam (it points along the arc it swings on,
+    // towards the shaft), hex eye that sits on the spring boss
     const hexHole = (() => { const r = (m.spring.hexAF + 0.3) / Math.sqrt(3), pts = []; for (let i = 0; i < 6; i++) pts.push([r * Math.cos((30 + 60 * i) * RAD), r * Math.sin((30 + 60 * i) * RAD)]); return G.region(pts); })();
     const rocker = (mirror) => {
-      const q = [cfg.rf * Math.cos(D.kapA), cfg.rf * Math.sin(D.kapA)];
-      let body = G.diff(G.unionAll([G.stroke([[0, 0], [m.L, 0]], m.armW / 2), G.circle(0, 0, m.eyeR), G.circle(m.L, 0, m.elbowR), G.stroke([[0, 0], q], 2.6), G.circle(q[0], q[1], 3.4)]), G.union(hexHole, G.circle(m.L, 0, hole(m.jointR))));
-      let pin = G.circle(q[0], q[1], m.roller);
+      const q = [cfg.rf * Math.cos(D.kapA), cfg.rf * Math.sin(D.kapA)], tip = G.transform(G.region(nosePts(m)), { rot: D.kapA + Math.PI / 2, x: q[0], y: q[1] });
+      let body = G.diff(G.unionAll([G.stroke([[0, 0], [m.L, 0]], m.armW / 2), G.circle(0, 0, m.eyeR), G.circle(m.L, 0, m.elbowR), G.stroke([[0, 0], q], 2.6), G.circle(q[0], q[1], 3.4), G.offset(tip, 0.9)]), G.union(hexHole, G.circle(m.L, 0, hole(m.jointR))));
+      let pin = tip;
       if (mirror) { body = G.transform(body, { mirror: true }); pin = G.transform(pin, { mirror: true }); }
       return { body, pin };
     };
@@ -209,5 +276,5 @@
   // where the signature goes on the lid: scaled to fit sign.w x sign.h, its right edge and its foot lined up with the window
   const signPlace = (sol, m) => { m = m || M; const b = sol.size, sg = m.sign, pb = portBox(m), k = Math.min(sg.w / Math.max(b.w, 1), sg.h / Math.max(b.h, 1)); return { k, ox: pb[2] - sg.inset - b.x1 * k, oy: pb[3] + sg.above - b.y0 * k }; };
   const portBox = (m) => { m = m || M; return [-m.inX - m.wall + m.port.edge, m.inYf - m.wall + m.port.edge, m.inX + m.wall - m.port.edge, m.port.y1]; };
-  return { M, cfgOf, solve, build, mesh, join, size, portBox, signPlace };
+  return { M, cfgOf, solve, build, mesh, join, size, portBox, signPlace, nosePts, liftGeo, liftCurve, liftPitch, liftAt };
 });

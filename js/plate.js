@@ -53,15 +53,21 @@
     const list = parts.filter((p) => !p.ghost), cache = opts.cache, meshes = list.map((p) => { if (!cache || p.custom) return orient(p); if (!cache.has(p.id)) cache.set(p.id, orient(p)); return cache.get(p.id); }), items = meshes.map((m) => ({ w: m.bbox[3] - m.bbox[0], h: m.bbox[4] - m.bbox[1] }));
     const pk = pockets().map((q) => ({ host: list.findIndex((p) => p.id === q.host), box: q.box })).filter((q) => q.host >= 0);
     let best = null;
-    const keys = [(q) => Math.max(q.w, q.h), (q) => q.w * q.h, (q) => Math.min(q.w, q.h), (q) => q.w + q.h];
-    for (const key of keys) for (const pocketKey of keys.concat([null])) {
+    const keys = [(q) => Math.max(q.w, q.h), (q) => q.w * q.h, (q) => Math.min(q.w, q.h), (q) => q.w + q.h], pocketKeys = keys.concat([null]);
+    const attempt = (key, pocketKey, blur) => {          // blur: per-item factors on the size the main order sorts by
       const usePockets = !!pocketKey, bySize = usePockets ? items.map((it, i) => i).sort((a, b) => pocketKey(items[b]) - pocketKey(items[a])) : [];
-      const inPocket = new Map(), hosts = new Set(pk.map((q) => q.host));
+      const inPocket = new Map(), hosts = new Set(pk.map((q) => q.host)), size = items.map((it, i) => key(it) * (blur ? blur[i] : 1));
       if (usePockets) for (const q of pk) { let line = [{ x: 0, y: 0, w: q.box[2] - q.box[0] }]; for (const i of bySize) { if (hosts.has(i) || inPocket.has(i)) continue; const r = put(line, items[i], q.box[2] - q.box[0], q.box[3] - q.box[1], 2); if (r) { line = r.line; inPocket.set(i, { host: q.host, box: q.box, x: r.x, y: r.y, turned: r.turned }); } } }
-      const rest = new Set(items.map((it, i) => i).filter((i) => !inPocket.has(i))), order = items.map((it, i) => i).sort((a, b) => key(items[b]) - key(items[a]) || b - a), main = pack(items, rest, W, H, gap, order);
+      const rest = new Set(items.map((it, i) => i).filter((i) => !inPocket.has(i))), order = items.map((it, i) => i).sort((a, b) => size[b] - size[a] || b - a), main = pack(items, rest, W, H, gap, order);
       const n = Math.max(...[...main.values()].map((q) => q.plate)) + 1, score = n * 1000 + [...main.values()].filter((q) => q.plate === n - 1).length;
       if (!best || score < best.score) best = { score, main, inPocket, n };
-    }
+    };
+    for (const key of keys) for (const pocketKey of pocketKeys) attempt(key, pocketKey);
+    // The parts fill nearly the whole bed, and where a skyline packer puts things depends on the order they come in. If the plain
+    // orders need a second plate, try the same orders with the sizes blurred. The random sequence is fixed, so the same parts
+    // always end up in the same places.
+    let seed = 20261201; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, tries = opts.tries === undefined ? 600 : opts.tries;
+    for (let t = 0; t < tries && best.n > 1; t++) attempt(keys[t % 4], pocketKeys[(t >> 2) % 5], items.map(() => 0.6 + 0.8 * rnd()));
     const groups = [...Array(best.n)].map(() => []), report = [], centre = new Map(), placed = [];
     const add = (i, plate, cx, cy, quarter, how) => { const pm = G.place(meshes[i], { rot: quarter * Math.PI / 2, x: cx, y: cy }); groups[plate].push(pm); placed.push({ id: list[i].id, custom: !!list[i].custom, plate, mesh: pm, cx, cy, quarter });
       report.push({ id: list[i].id, plate: plate + 1, size: [items[i].w, items[i].h, meshes[i].bbox[5]], hang: check(meshes[i]), open: meshes[i].open || 0, how: (WHY[list[i].id] || 'as it sits in the machine') + (how || '') }); };

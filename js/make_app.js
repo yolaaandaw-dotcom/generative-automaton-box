@@ -77,20 +77,19 @@
   }
   if (gp) { gp.setLook('#ffffff', BLUE.main, '#153e9f'); gp.cam.at = [0, -4, 8]; gp.cam.dist = 500; gp.cam.az = -0.42; gp.cam.el = 0.86; gp.cam.zoom = 1; gp.onChange = () => { plateDirty = true; }; }
 
-  // The middle panel. Each cam is drawn as it will be printed (the follower path moved in by the roller radius), with its
-  // follower roller; camTurn() rotates them with the crank so you can watch the bumps push the followers.
+  // The middle panel. Each cam is drawn as it will be printed (the path of the follower's tip moved in by the tip radius), with
+  // the nose of its follower; camTurn() rotates them with the crank so you can watch the bumps push the followers.
   let camK = 1, camKC = 1;
   function camShapes(sol) {
     const path = (pts, k) => { let d = ''; pts.forEach((q, i) => { d += (i ? 'L' : 'M') + (q[0] * k).toFixed(1) + ' ' + (-q[1] * k).toFixed(1); }); return d + 'Z'; };
-    const edge = (pts) => { const r = G.rings(G.offset(G.region(pts), -M.roller)); return r.length ? r[0] : pts; };
+    const edge = (pts) => { const r = G.rings(G.offset(G.region(pts), -M.nose.r)); return r.length ? r[0] : pts; };
     let rMax = 1; for (const q of sol.camA.concat(sol.camB)) rMax = Math.max(rMax, Math.hypot(q[0], q[1]));
-    camK = 52 / (rMax + M.roller); camKC = 0.72 * camK * rMax / M.liftCamR[1];
+    camK = 52 / (rMax + 2.5); camKC = 0.72 * camK * rMax / M.liftCamR[1];
     const axes = '<path d="M-62 0H62M0 -62V62" fill="none" stroke="' + BLUE.pale + '" stroke-width="1" stroke-dasharray="7 3 1.5 3"/>';
     const body = (d, k) => axes + '<g class="rot"><path class="shape" d="' + d + '" fill="#dce8fc" stroke="#153e9f" stroke-width="1.5" stroke-linejoin="round"/><circle r="' + (M.shaftR * k).toFixed(1) + '" fill="#fff" stroke="#153e9f" stroke-width="1.2"/><path d="M0 0V' + (-M.shaftR * k).toFixed(1) + '" stroke="#153e9f" stroke-width="1.2"/></g>' +
-      '<circle class="roll" r="' + (M.roller * k).toFixed(1) + '" fill="#fff" stroke="#153e9f" stroke-width="1.5"/>';
+      '<path class="roll" d="' + path(MC.nosePts(), k) + '" fill="#fff" stroke="#153e9f" stroke-width="1.5" stroke-linejoin="round"/>';
     $('cA').innerHTML = body(path(edge(sol.camA), camK), camK); $('cB').innerHTML = body(path(edge(sol.camB), camK), camK);
-    const c = []; for (let q = 0; q < sol.N; q += 2) { const r = M.liftCamR[0] + (M.liftCamR[1] - M.liftCamR[0]) * sol.lift[q], a = -q * TAU / sol.N; c.push([r * Math.cos(a), r * Math.sin(a)]); }
-    $('cC').innerHTML = body(path(c, camKC), camKC);
+    sol.liftU = MC.liftCurve(sol); $('cC').innerHTML = body(path(edge(MC.liftPitch(sol, M, sol.liftU)), camKC), camKC);
     // the lid seen from above: window, the two shaft holes, and the signature cut into it
     const X = M.inX + M.wall, y0 = M.inYf - M.wall, y1 = M.inYb + M.wall, kl = 112 / (y1 - y0), my = (y0 + y1) / 2, px = (x) => (x * kl).toFixed(1), py = (y) => (-(y - my) * kl).toFixed(1);
     const pb = MC.portBox(), sp = MC.signPlace(sol); let d = '';
@@ -100,9 +99,11 @@
       '<path d="' + d + '" fill="none" stroke="#153e9f" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>';
   }
   function camTurn(sol, s) {
-    const deg = (-s.phi * 180 / Math.PI).toFixed(2), set = (id, x, y) => { const g = $(id).querySelector('.rot'), r = $(id).querySelector('.roll'); if (!g) return; g.setAttribute('transform', 'rotate(' + deg + ')'); r.setAttribute('cx', x.toFixed(1)); r.setAttribute('cy', y.toFixed(1)); };
-    set('cA', s.QA[0] * camK, -s.QA[1] * camK); set('cB', s.QB[0] * camK, -s.QB[1] * camK);
-    set('cC', (M.liftCamR[0] + (M.liftCamR[1] - M.liftCamR[0]) * s.lift + M.roller) * camKC, 0);
+    // each nose sits where its tip is in the machine and points the way it points there (the drawing's y runs down, hence the minus signs)
+    const deg = (-s.phi * 180 / Math.PI).toFixed(2), set = (id, q, k, a) => { const g = $(id).querySelector('.rot'), r = $(id).querySelector('.roll'); if (!g) return; g.setAttribute('transform', 'rotate(' + deg + ')'); r.setAttribute('transform', 'translate(' + (q[0] * k).toFixed(1) + ' ' + (-q[1] * k).toFixed(1) + ') rotate(' + (-a * 180 / Math.PI).toFixed(1) + ')'); };
+    const D = sol.D, lg = MC.liftGeo(), u = MC.liftAt(sol, sol.liftU || (sol.liftU = MC.liftCurve(sol)), s);
+    set('cA', s.QA, camK, s.thA + D.kapA + Math.PI / 2); set('cB', s.QB, camK, s.thB + D.kapB - Math.PI / 2);
+    set('cC', lg.tip(u), camKC, lg.ang(u) + (lg.dAng < 0 ? 1 : -1) * M.liftNose * Math.PI / 180);
   }
 
   // ---------------------------------------------------------------- the paper

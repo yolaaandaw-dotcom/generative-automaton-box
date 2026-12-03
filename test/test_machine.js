@@ -1,11 +1,12 @@
 // node test/test_machine.js [demo ...] - builds the 35 mm movement for each demo signature, checks every mesh is a closed
-// solid and that no two parts occupy the same space at any point of the cycle.
+// solid, that no two parts occupy the same space at any point of the cycle, that the three followers stay clear of their cams
+// all the way round, and that the pen is on the paper for every step that writes and off it whenever the arm travels.
 const G = require('../js/geom.js'), S = require('../js/sign.js'), MC = require('../js/machine.js');
 const names = process.argv.length > 2 ? process.argv.slice(2) : ['wang', 'hi', 'yao', 'sign'], TAU = Math.PI * 2;
 let fail = 0; const check = (label, ok, info) => { if (!ok) fail++; console.log((ok ? '  ok   ' : '  FAIL ') + label + (info ? '  ' + info : '')); };
 // pairs that touch by design and are not modelled finely enough to compare: the spring's hex boss turns with the rocker
-// (the barrel is drawn still), gear teeth are not phased, the lift roller rides on cam C and the tray rests on the rocker's pad.
-const skip = new Set(['lid / lidInk', 'sprA / rockA', 'sprB / rockB', 'gearCam / gearMid', 'gearMid / gearCrank', 'gearMid / postMid', 'camC / rockC']);
+// (the barrel is drawn still), gear teeth are not phased.
+const skip = new Set(['lid / lidInk', 'sprA / rockA', 'sprB / rockB', 'gearCam / gearMid', 'gearMid / gearCrank', 'gearMid / postMid']);
 const sz = MC.size(); console.log('box ' + sz.x.toFixed(0) + ' x ' + sz.y.toFixed(0) + ' x ' + sz.z.toFixed(0) + ' mm');
 for (const name of names) {
   const sol = MC.solve(S.demo(name)); if (!sol.ok) { check(name + ': solves', false, sol.reason); continue; }
@@ -34,5 +35,18 @@ for (const name of names) {
   const hits = [...worst].filter(([, a]) => a > 0.02).sort((p, q) => q[1] - p[1]);
   check('no part overlaps another (' + STEPS + ' positions, ' + (Date.now() - t0) + ' ms)', hits.length === 0);
   for (const [k, a] of hits.slice(0, 14)) console.log('         ' + k + ': up to ' + a.toFixed(2) + ' mm2');
+  // The cams are cut for the tip of each follower nose; the rest of the nose and the arm behind it must never reach the cam.
+  // 36 positions are too coarse for that (cam C has steps a few degrees wide), so these three pairs are also checked every degree.
+  { const by = {}; for (const p of parts) by[p.id] = p; let worstF = 0, at = '';
+    for (let d = 0; d < 360; d++) { const st = S.stateAt(sol, d / 360 * TAU);
+      for (const [c, r] of [['camA', 'rockA'], ['camB', 'rockB'], ['camC', 'rockC']]) { const cam = G.transform(by[c].slabs[0].reg, by[c].pose(st)); let a = 0;
+        for (const sl of by[r].slabs) if (Math.min(sl.z1, by[c].slabs[0].z1) - Math.max(sl.z0, by[c].slabs[0].z0) > 0.05) a += G.area(G.inter(cam, G.transform(sl.reg, by[r].pose(st))));
+        if (a > worstF) { worstF = a; at = r + ' at ' + d + ' deg'; } } }
+    check('followers clear their cams all the way round (360 positions)', worstF <= 0.02, worstF > 0.02 ? at + ': ' + worstF.toFixed(2) + ' mm2' : ''); }
+  // Pen lift: the pen leaves the paper once the track has risen through its two gaps. It must not while a stroke is written,
+  // and it must be clear of the paper whenever the arm moves between strokes.
+  { const U = MC.liftCurve(sol), T = MC.M.track, pen = (u) => T.lift * u - 2 * T.gap; let early = 0, low = Infinity;
+    for (let q = 0; q < sol.N; q++) { if (sol.lift[q] < 0.002 && pen(U[q]) > -0.25) early++; if (sol.lift[q] > 0.98) low = Math.min(low, pen(U[q])); }
+    check('pen stays down while writing and is up when the arm travels', early === 0 && low >= 0.5, 'lowest ' + low.toFixed(2) + ' mm above the paper' + (early ? ', lifting early at ' + early + ' steps' : '')); }
 }
 console.log(fail ? fail + ' check(s) FAILED' : 'all checks passed'); process.exit(fail ? 1 : 0);
