@@ -43,7 +43,10 @@
   }
   function rebuild() {
     const sol = st.sol; if (!sol || st.built === sol) return;
-    const parts = MC.build(sol), first = !st.parts.length; document.body.classList.add('built');
+    const parts = MC.build(sol), first = !st.parts.length;
+    // when the machine comes into view it is put together from the floor up, one part after another
+    if (!document.body.classList.contains('built')) { st.growT = performance.now() + 900; st.order = new Map(parts.slice().sort((p, q) => Math.min(...p.slabs.map((s) => s.z0)) - Math.min(...q.slabs.map((s) => s.z0))).map((p, i) => [p.id, i])); }
+    document.body.classList.add('built');
     for (const p of parts) if (first || p.custom) {       // slabs marked soft (rounded shapes built from fine steps) are drawn as a second, outline-only piece
       const soft = p.slabs.filter((q) => q.soft);
       if (soft.length && soft.length < p.slabs.length) { gl.setPart(p.id, G.solid(p.slabs.filter((q) => !q.soft)), shade(p)); gl.setPart(p.id + '~', G.solid(soft), shade(p), true); }
@@ -157,7 +160,8 @@
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     const sol = st.built; if (!sol) return;
     const phi = st.turn / TURNS * TAU, s = S.stateAt(sol, phi), poses = new Map(), ex = st.ex * st.ex * (3 - 2 * st.ex), dropUp = st.drop * st.drop * 46;
-    for (const p of st.parts) { const t = p.pose(s); poses.set(p.id, { x: t.x, y: t.y, rot: t.rot, lift: (t.lift || 0) + ex * p.explode * 9 + (p.custom ? dropUp : 0), hidden: p.lid && !st.box }); poses.set(p.id + '~', poses.get(p.id)); }
+    const grown = st.growT ? (performance.now() - st.growT) / 170 : 1e9; if (grown < st.parts.length + 1) st.dirty = true;      // parts so far, one every 170 ms
+    for (const p of st.parts) { const t = p.pose(s), g = grown - ((st.order && st.order.get(p.id)) || 0), fall = g < 1 ? (1 - Math.max(0, g)) * (1 - Math.max(0, g)) * 30 : 0; poses.set(p.id, { x: t.x, y: t.y, rot: t.rot, lift: (t.lift || 0) + ex * p.explode * 9 + (p.custom ? dropUp : 0) + fall, hidden: (p.lid && !st.box) || g <= 0 }); poses.set(p.id + '~', poses.get(p.id)); }
     poses.set('walls', { x: 0, y: 0, rot: 0, lift: 0, hidden: !st.box });
     gl.cam.at = [16, -38, 26 + ex * 34]; st.boxK += ((st.box ? 1 : 0) - st.boxK) * 0.2; if (Math.abs((st.box ? 1 : 0) - st.boxK) > 0.004) st.dirty = true;
     gl.cam.zoom = (w / h < 1.2 ? 1.25 : 1) * (1.12 + ex * 0.5 + st.boxK * 0.4); gl.cam.at[1] -= st.boxK * 14;
