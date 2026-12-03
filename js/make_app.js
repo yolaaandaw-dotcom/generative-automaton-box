@@ -7,7 +7,7 @@
   const TURNS = 9, AUTO = TURNS / 13;                 // crank turns per signature; auto speed in turns per second
   const pad = $('pad'), pc = pad.getContext('2d'), cv = $('gl'), gl = DBViewLine.create(cv), pcv = $('plate'), gp = DBViewLine.create(pcv), PL = DBPlate;
   const st = { raw: [], isDemo: true, demoI: 0, sol: null, parts: [], built: null, turn: 0, vel: AUTO, auto: true, grab: null, ex: 0, exGoal: 0, box: false, boxK: 0, drop: 0, sound: true, dirty: true, live: null, lastSolve: 0 };
-  const DEMOS = ['hello', 'star', 'smile', 'heart'];
+  const DEMOS = ['flower', 'star', 'smile'];
   const BLUE = { deep: '#0b2a5b', main: '#1857d6', mid: '#5b8def', pale: '#bcd0f5', line: '#dbe6f8', white: '#ffffff' }, MUTED = '#4a6594';   // MUTED = --muted in make.html
   // line drawing: everything is white except the case (faint tint) and the four parts made from the signature (pale blue)
   const FILL = { frame: '#f1f6fe', walls: '#f1f6fe', lid: '#f1f6fe', camA: '#dce8fc', camB: '#dce8fc', camC: '#dce8fc', lidInk: '#153e9f' };
