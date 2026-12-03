@@ -6,8 +6,8 @@
   const G = DBGeom, S = DBSign, MC = DBMachine, M = MC.M, TAU = Math.PI * 2, $ = (id) => document.getElementById(id);
   const TURNS = 9, AUTO = TURNS / 13;                 // crank turns per signature; auto speed in turns per second
   const pad = $('pad'), pc = pad.getContext('2d'), cv = $('gl'), gl = DBViewLine.create(cv), pcv = $('plate'), gp = DBViewLine.create(pcv), PL = DBPlate;
-  const st = { raw: [], isDemo: true, demoI: 0, sol: null, parts: [], built: null, turn: 0, vel: AUTO, auto: true, grab: null, ex: 0, exGoal: 0, box: false, boxK: 0, drop: 0, sound: false, dirty: true, live: null, lastSolve: 0 };
-  const DEMOS = ['flower', 'star', 'smile'];
+  const st = { raw: [], isDemo: false, demoI: 0, sol: null, parts: [], built: null, turn: 0, vel: AUTO, auto: true, grab: null, ex: 0, exGoal: 0, box: false, boxK: 0, drop: 0, sound: false, dirty: true, live: null, lastSolve: 0 };
+  const DEMOS = ['flower'];
   const BLUE = { deep: '#0b2a5b', main: '#1857d6', mid: '#5b8def', pale: '#bcd0f5', line: '#dbe6f8', white: '#ffffff' }, MUTED = '#4a6594';   // MUTED = --muted in make.html
   // line drawing: everything is white except the case (faint tint) and the four parts made from the signature (pale blue)
   const FILL = { frame: '#f1f6fe', walls: '#f1f6fe', lid: '#f1f6fe', camA: '#dce8fc', camB: '#dce8fc', camC: '#dce8fc', lidInk: '#153e9f' };
@@ -31,17 +31,19 @@
   function update(final) {               // solve now (fast); rebuild the 3D parts only when the pen is up
     const raw = st.live ? st.raw.concat([st.live]) : st.raw;
     $('undo').disabled = $('clear').disabled = st.isDemo || !st.raw.length;      // nothing of yours on the paper yet
-    if (!raw.length) { say(''); st.dirty = true; return; }
+    // the page builds up in steps: empty paper -> cams (as soon as there is a line) -> machine and print plate (once it is built)
+    if (!raw.length) { say(''); st.dirty = true; document.body.classList.add('empty'); document.body.classList.remove('built'); return; }
     const sol = solve(raw);
     if (!sol.ok) { say(WHY[sol.reason] || 'The machine cannot write this.', true); st.dirty = true; return; }
     st.sol = sol; camShapes(sol);
+    document.body.classList.remove('empty');
     say(sol.tooComplex ? 'This one is complex. The machine will round it off.' : sol.size.w.toFixed(0) + ' × ' + sol.size.h.toFixed(0) + ' mm, ' + sol.nStrokes + (sol.nStrokes === 1 ? ' stroke' : ' strokes'), sol.tooComplex);
     st.dirty = true;
     if (final) { clearTimeout(update.t); update.t = setTimeout(rebuild, 260); }
   }
   function rebuild() {
     const sol = st.sol; if (!sol || st.built === sol) return;
-    const parts = MC.build(sol), first = !st.parts.length;
+    const parts = MC.build(sol), first = !st.parts.length; document.body.classList.add('built');
     for (const p of parts) if (first || p.custom) {       // slabs marked soft (rounded shapes built from fine steps) are drawn as a second, outline-only piece
       const soft = p.slabs.filter((q) => q.soft);
       if (soft.length && soft.length < p.slabs.length) { gl.setPart(p.id, G.solid(p.slabs.filter((q) => !q.soft)), shade(p)); gl.setPart(p.id + '~', G.solid(soft), shade(p), true); }

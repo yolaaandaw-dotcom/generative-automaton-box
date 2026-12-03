@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Signature Machine Maker</title>
+<title>Generative Automaton Box</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap">
@@ -77,6 +77,12 @@ canvas{display:block;width:100%;touch-action:none}
 .pill{padding:2px 10px;font-size:12px}
 /* kept in the page for the script, not shown: box size, sound switch, the dial's ticks and progress ring */
 #dims,#snd,#ticks,#prog{display:none}
+/* the page builds up in steps: empty paper, then the cams, then the machine, then the print plate */
+.start{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:var(--muted);font-size:18px;font-weight:300;pointer-events:none}
+body.empty .start{display:flex}
+.cams,.machine,.sheet{transition:opacity .7s ease,transform .7s ease}
+body.built .machine{transition-delay:.6s} body.built .sheet{transition-delay:1.2s}
+body.empty .cams,body:not(.built) .machine,body:not(.built) .sheet{opacity:0;transform:translateY(14px);pointer-events:none;transition-delay:0s}
 
 @media (max-width:1040px){
   .flow{grid-template-columns:minmax(0,1fr)}
@@ -85,15 +91,15 @@ canvas{display:block;width:100%;touch-action:none}
 }
 </style>
 </head>
-<body>
+<body class="empty">
 <div class="app">
-  <header><h1><b>Signature</b> Machine Maker</h1><p>Your handwriting becomes three cams. The cams make a hand-cranked machine that writes it back.</p></header>
+  <header><h1><b>Generative</b> Automaton Box</h1></header>
 
   <div class="flow">
     <section class="panel">
       <div class="head"><h2>Canvas</h2><span class="sp"></span>
         <button class="quiet" id="undo">Undo</button><button class="quiet" id="clear">Clear</button><button id="demo" title="Show another example">Example</button></div>
-      <div class="body"><canvas id="pad" aria-label="Paper to write on"></canvas><div class="size" id="msg"></div></div>
+      <div class="body"><canvas id="pad" aria-label="Paper to draw on"></canvas><div class="start">Draw a simple shape here</div><div class="size" id="msg"></div></div>
     </section>
 
     <div class="cams" id="cams" role="group" aria-label="The four parts made from this signature: three cams and the lid">
@@ -103,7 +109,7 @@ canvas{display:block;width:100%;touch-action:none}
       <figure><svg id="cD" class="plate" viewBox="-64 -60 128 120"></svg><figcaption>lid</figcaption></figure>
     </div>
 
-    <section class="panel">
+    <section class="panel machine">
       <div class="head"><h2>Machine</h2><span class="sp"></span>
         <div class="seg" id="mode" role="group" aria-label="View"><button data-m="open" aria-pressed="true">Movement</button><button data-m="box" aria-pressed="false">Box</button><button data-m="apart" aria-pressed="false">Exploded</button></div></div>
       <div class="body">
