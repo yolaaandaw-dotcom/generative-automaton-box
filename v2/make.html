@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Generative Automaton Box, version 2</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap">
+<style>
+/* The page is the pipeline, drawn as one drafting sheet: your signature -> three cams -> the machine that writes it back.
+   Blue and white only. Everything is line work on white; the only filled things are the parts made from your signature. */
+:root{
+  --white:#ffffff; --tint:#f4f8fe; --fill:#dce8fc; --grid:#e8effb; --line:#c5d6f4; --mid:#5b8def; --blue:#1857d6; --ink:#153e9f; --deep:#0b2a5b; --muted:#4a6594;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;color:var(--deep);font:14px/1.5 Roboto,system-ui,sans-serif;background-color:var(--white)}
+.app{max-width:1480px;margin:0 auto;padding:18px 22px 20px;display:flex;flex-direction:column;gap:14px;min-height:100%}
+header{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap}
+h1{font-size:26px;font-weight:300;margin:0;letter-spacing:-.01em;color:var(--ink)}
+h1 b{font-weight:700}
+header p{margin:0;color:var(--muted);font-size:14px}
+
+.flow{display:grid;grid-template-columns:minmax(0,5fr) 160px minmax(0,6fr);gap:24px;flex:1;align-items:stretch}
+.panel{position:relative;background:var(--white);border:1.5px solid var(--ink);border-radius:3px;display:flex;flex-direction:column;min-width:0}
+.head{display:flex;align-items:center;gap:10px;padding:8px 10px 8px 12px;border-bottom:1.5px solid var(--ink);min-height:46px}
+.head h2{font-size:12px;font-weight:700;margin:0;letter-spacing:.14em;text-transform:uppercase;color:var(--ink)}
+.head .sp{flex:1}
+button{font:inherit;font-weight:500;color:var(--ink);background:var(--white);border:1px solid var(--ink);border-radius:3px;padding:4px 11px;cursor:pointer;white-space:nowrap}
+button:hover{background:var(--fill)} button:focus-visible,#knob:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+/* undo and clear only matter once something has been written: plain words, not boxes */
+.quiet{border-color:transparent;background:none;color:var(--muted);font-weight:400;padding:4px 5px}
+.quiet:hover{background:none;color:var(--ink)} .quiet:disabled:hover{color:var(--muted)}
+.seg{display:inline-flex;border:1px solid var(--ink);border-radius:3px;overflow:hidden;flex:none}
+.seg button{border:0;border-left:1px solid var(--ink);border-radius:0;padding:4px 11px}
+.seg button:first-child{border-left:0}
+.seg button[aria-pressed="true"],.pill[aria-pressed="true"]{background:var(--ink);color:var(--white)}
+.body{position:relative;flex:1;min-height:0}
+canvas{display:block;width:100%;touch-action:none}
+#pad{cursor:crosshair}
+#gl{cursor:grab} #gl:active{cursor:grabbing}
+
+/* between the paper and the machine: the signature as hardware. No frame; the four parts sit on the sheet itself. */
+.cams{display:flex;flex-direction:column;justify-content:space-evenly;align-items:center;gap:2px;min-width:0}
+.cams figure{margin:0;text-align:center;width:100%}
+.cams svg{display:block;margin:0 auto;width:112px;height:112px;overflow:visible}
+.cams svg.plate{height:112px}
+.cams figcaption{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.cams figcaption b{color:var(--ink);font-weight:700;margin-right:5px}
+.cams.fresh .shape{animation:flash .5s ease-out}
+@keyframes flash{from{fill:var(--mid)}}
+.go{background:var(--ink);color:var(--white);font-weight:700;padding:8px 10px}
+.go:hover{background:var(--blue)}
+
+.sheet{margin-top:10px}
+.sheetrow{display:flex;align-items:stretch;min-height:0}
+.platebox{flex:1 1 0;min-width:0;border-right:1.5px solid var(--ink)}
+#plate{cursor:grab} #plate:active{cursor:grabbing}
+.get{flex:0 0 300px;padding:16px;display:flex;flex-direction:column;gap:8px;justify-content:center}
+.get p{margin:6px 0 0;font-size:13px;color:var(--muted);text-wrap:balance} .get p:empty{display:none}
+.get p.warn{color:var(--deep);font-weight:700}
+.get small{font-size:11px;color:var(--muted);line-height:1.35}
+.head small{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+@media (max-width:760px){ .sheetrow{flex-direction:column} .platebox{flex:none;border-right:0;border-bottom:1.5px solid var(--ink)} .get{flex:none} }
+/* notes sit on the thing they are about: written size on the paper, box size and a first-time hint on the machine */
+.size{position:absolute;left:12px;bottom:10px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;pointer-events:none}
+#msg{right:12px} .size.warn{font-size:13px;color:var(--deep);font-weight:700}
+.hint{position:absolute;left:12px;top:10px;font-size:12px;color:var(--muted);pointer-events:none;transition:opacity .4s}
+.hint.gone{opacity:0}
+.crank{position:absolute;right:12px;bottom:10px;display:flex;flex-direction:column;align-items:center;gap:5px;user-select:none;-webkit-user-select:none}
+#knob{width:128px;height:128px;touch-action:none;cursor:grab;display:block;border-radius:50%}
+#knob:active{cursor:grabbing}
+.crank .row{display:flex;gap:6px;align-items:center}
+.crank small{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.pill{padding:2px 10px;font-size:12px}
+/* kept in the page for the script, not shown: box size, sound switch, the dial's ticks and progress ring */
+#dims,#snd,#ticks,#prog{display:none}
+/* the page builds up in steps: empty paper, then the cams, then the machine, then the print plate */
+.start{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:var(--muted);font-size:18px;font-weight:300;pointer-events:none}
+body.empty .start{display:flex}
+.cams,.machine,.sheet{transition:opacity .7s ease,transform .7s ease}
+body.built .machine{transition-delay:.6s} body.built .sheet{transition-delay:1.2s}
+body.empty .cams,body:not(.built) .machine,body:not(.built) .sheet{opacity:0;transform:translateY(14px);pointer-events:none;transition-delay:0s}
+
+@media (max-width:1040px){
+  .flow{grid-template-columns:minmax(0,1fr)}
+  .cams{flex-direction:row;flex-wrap:wrap}
+  .cams figure{width:auto}
+}
+</style>
+</head>
+<body class="empty">
+<div class="app">
+  <header><h1><b>Generative</b> Automaton Box</h1><p>Version 2, still in testing: a smaller box with flat springs. The files can be downloaded, but nothing has been printed yet. <a href="../make.html">Back to version 1</a></p></header>
+
+  <div class="flow">
+    <section class="panel">
+      <div class="head"><h2>Canvas</h2><span class="sp"></span>
+        <button class="quiet" id="undo">Undo</button><button class="quiet" id="clear">Clear</button><button id="demo" title="Show another example">Example</button></div>
+      <div class="body"><canvas id="pad" aria-label="Paper to draw on"></canvas><div class="start">Draw a simple shape here</div><div class="size" id="msg"></div></div>
+    </section>
+
+    <div class="cams" id="cams" role="group" aria-label="The four parts made from this signature: three cams and the lid">
+      <figure><svg id="cA" viewBox="-64 -64 128 128"></svg><figcaption><b>A</b>left – right</figcaption></figure>
+      <figure><svg id="cB" viewBox="-64 -64 128 128"></svg><figcaption><b>B</b>front – back</figcaption></figure>
+      <figure><svg id="cC" viewBox="-64 -64 128 128"></svg><figcaption><b>C</b>pen lift</figcaption></figure>
+      <figure><svg id="cD" class="plate" viewBox="-64 -60 128 120"></svg><figcaption>lid</figcaption></figure>
+    </div>
+
+    <section class="panel machine">
+      <div class="head"><h2>Machine</h2><span class="sp"></span>
+        <div class="seg" id="mode" role="group" aria-label="View"><button data-m="open" aria-pressed="true">Movement</button><button data-m="box" aria-pressed="false">Box</button><button data-m="apart" aria-pressed="false">Exploded</button></div></div>
+      <div class="body">
+        <canvas id="gl" aria-label="The machine"></canvas>
+        <div class="hint" id="spin">Drag to rotate</div>
+        <div class="size" id="dims"></div>
+        <div class="crank">
+          <svg id="knob" viewBox="-64 -64 128 128" role="slider" aria-label="Crank" tabindex="0">
+            <circle r="58" fill="var(--white)" stroke="var(--line)" stroke-width="1.5"/>
+            <circle id="prog" r="58" fill="none" stroke="var(--blue)" stroke-width="4" stroke-linecap="round" transform="rotate(-90)" stroke-dasharray="0 400"/>
+            <g id="ticks" stroke="var(--ink)" stroke-width="1.2"></g>
+            <g id="hand"><line x1="0" y1="0" x2="34" y2="0" stroke="var(--ink)" stroke-width="1.5"/><circle cx="34" cy="0" r="11" fill="var(--fill)" stroke="var(--ink)" stroke-width="1.5"/><circle r="5" fill="var(--white)" stroke="var(--ink)" stroke-width="1.5"/></g>
+          </svg>
+          <small id="turns">9 turns per signature</small>
+          <div class="row"><button class="pill" id="auto" aria-pressed="true">Auto</button><button class="pill" id="snd" aria-pressed="false" title="Gear clicks">Sound</button></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="panel sheet">
+    <div class="head"><h2>Print</h2><span class="sp"></span><small id="plateInfo"></small></div>
+    <div class="sheetrow">
+      <div class="body platebox"><canvas id="plate" aria-label="Every part laid out on the print bed"></canvas></div>
+      <div class="get">
+        <button class="go" id="dlPlate">Full print plate (.stl)</button>
+        <button id="dlCams" title="The only parts that change with the signature">New signature: 3 cams + lid</button>
+        <button id="dlAll">All parts as separate files</button>
+        <p class="warn" id="dlMsg" role="alert"></p>
+        <p>Two parts need supports: the lift rocker and the crank.</p>
+        <small>Trial version. Nothing has been test printed; the pen lift and the four lid snaps are untested, so the parts may need tuning before they make a working machine.</small>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script src="../vendor/clipper.js"></script>
+<script src="../vendor/earcut.min.js"></script>
+<script src="../vendor/jszip.min.js"></script>
+<script src="js/core.js"></script>
+<script src="js/geom.js"></script>
+<script src="js/sign.js"></script>
+<script src="js/parts.js"></script>
+<script src="js/spring.js"></script>
+<script src="js/machine.js"></script>
+<script src="js/plate.js"></script>
+<script src="js/viewline.js"></script>
+<script src="js/make_app.js"></script>
+</body>
+</html>
