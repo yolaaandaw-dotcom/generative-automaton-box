@@ -131,13 +131,11 @@
     }
     if (name === 'hello') return [[[0, 0], [0, 10]], [[5, 0], [5, 10]], [[0, 5], [5, 5]],                                                 // H e l l o, printed
       [[7.7, 7.3], [12, 7.3]].concat(arc(9.85, 7.3, 2.15, 0, -5.2, 34)), [[14.3, 0], [14.3, 10]], [[16.8, 0], [16.8, 10]], arc(21.2, 7.4, 2.5, -1.2, -1.2 - TAU)];
-    if (name === 'flower') {            // a doodle: five uneven petals and the stem in one line, then a small ring in the middle
-      const R = Math.PI / 180, pet = [[126, 9.4], [200, 8.3], [268, 9.8], [343, 8.5], [52, 9.1]], P = [[-0.9, 4.6]], sp = (Q, n) => { const o = [], at = (i) => Q[Math.max(0, Math.min(Q.length - 1, i))];
-        for (let i = 0; i + 1 < Q.length; i++) { const a = at(i - 1), b = at(i), c = at(i + 1), d = at(i + 2); for (let k = (i ? 1 : 0); k <= n; k++) { const t = k / n, f = (j) => 0.5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t * t * t); o.push([f(0), f(1)]); } } return o; };
-      for (const [c, L] of pet) for (const [da, k] of [[-22, 0.72], [-9, 0.97], [3, 1], [15, 0.94], [26, 0.66], [34, 0.47]]) P.push([k * L * Math.cos((c + da) * R), k * L * Math.sin((c + da) * R)]);
-      P.push([0.5, 4.4], [0.8, 8], [0.2, 13], [0.9, 18], [0.5, 22]);
-      const ring = []; for (let i = 0; i <= 24; i++) { const a = (-60 + 385 * i / 24) * R, r = 1.7 + 0.2 * Math.sin(2.3 * a) + 0.012 * i; ring.push([0.3 + r * Math.cos(a), -0.2 + r * Math.sin(a)]); }
-      return [sp(P, 6), ring];
+    if (name === 'flower') {            // one big doodled flower: five uneven petals in a single line that does not quite close
+      const R = Math.PI / 180, pet = [[126, 9.4], [200, 8.3], [268, 9.8], [343, 8.5], [52, 9.1]], P = [[-0.9, 4.2]], o = [], at = (i) => P[Math.max(0, Math.min(P.length - 1, i))];
+      for (const [c, L] of pet) for (const [da, k] of [[-22, 0.72], [-9, 0.97], [3, 1], [15, 0.94], [26, 0.66], [34, 0.45]]) P.push([k * L * Math.cos((c + da) * R), k * L * Math.sin((c + da) * R)]);
+      for (let i = 0; i + 1 < P.length; i++) { const a = at(i - 1), b = at(i), c = at(i + 1), d = at(i + 2); for (let k = (i ? 1 : 0); k <= 6; k++) { const t = k / 6, f = (j) => 0.5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t * t * t); o.push([f(0), f(1)]); } }
+      return [o];
     }
     if (name === 'star') { const p = []; for (let i = 0; i <= 5; i++) { const a = -Math.PI / 2 + i * 2 * TAU / 5; p.push([5 + 5 * Math.cos(a), 5 + 5 * Math.sin(a)]); } return [p]; }   // five points, one stroke
     if (name === 'smile') return [arc(5, 5, 5, -1.3, -1.3 + TAU, 48), [[3.2, 3.6], [3.25, 3.6]], [[6.8, 3.6], [6.85, 3.6]], arc(5, 4.8, 3, 0.5, Math.PI - 0.5, 20)];   // face, two eyes, mouth

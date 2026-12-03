@@ -6,7 +6,7 @@
   const G = DBGeom, S = DBSign, MC = DBMachine, M = MC.M, TAU = Math.PI * 2, $ = (id) => document.getElementById(id);
   const TURNS = 9, AUTO = TURNS / 13;                 // crank turns per signature; auto speed in turns per second
   const pad = $('pad'), pc = pad.getContext('2d'), cv = $('gl'), gl = DBViewLine.create(cv), pcv = $('plate'), gp = DBViewLine.create(pcv), PL = DBPlate;
-  const st = { raw: [], isDemo: true, demoI: 0, sol: null, parts: [], built: null, turn: 0, vel: AUTO, auto: true, grab: null, ex: 0, exGoal: 0, box: false, boxK: 0, drop: 0, sound: true, dirty: true, live: null, lastSolve: 0 };
+  const st = { raw: [], isDemo: true, demoI: 0, sol: null, parts: [], built: null, turn: 0, vel: AUTO, auto: true, grab: null, ex: 0, exGoal: 0, box: false, boxK: 0, drop: 0, sound: false, dirty: true, live: null, lastSolve: 0 };
   const DEMOS = ['flower', 'star', 'smile'];
   const BLUE = { deep: '#0b2a5b', main: '#1857d6', mid: '#5b8def', pale: '#bcd0f5', line: '#dbe6f8', white: '#ffffff' }, MUTED = '#4a6594';   // MUTED = --muted in make.html
   // line drawing: everything is white except the case (faint tint) and the four parts made from the signature (pale blue)
@@ -35,7 +35,7 @@
     const sol = solve(raw);
     if (!sol.ok) { say(WHY[sol.reason] || 'The machine cannot write this.', true); st.dirty = true; return; }
     st.sol = sol; camShapes(sol);
-    say(sol.tooComplex ? 'This one is complex. The machine will round it off.' : sol.size.w.toFixed(0) + ' × ' + sol.size.h.toFixed(0) + ' mm · ' + sol.nStrokes + (sol.nStrokes === 1 ? ' stroke' : ' strokes'), sol.tooComplex);
+    say(sol.tooComplex ? 'This one is complex. The machine will round it off.' : sol.size.w.toFixed(0) + ' × ' + sol.size.h.toFixed(0) + ' mm, ' + sol.nStrokes + (sol.nStrokes === 1 ? ' stroke' : ' strokes'), sol.tooComplex);
     st.dirty = true;
     if (final) { clearTimeout(update.t); update.t = setTimeout(rebuild, 260); }
   }
@@ -68,7 +68,7 @@
       gp.setPart(q.id, mesh, q.custom ? '#dce8fc' : BLUE.white, q.id === 'lid' || q.id === 'gearCrank');
     }
     gp.setPaper(-b[0] / 2, -b[1] / 2, b[0] / 2, b[1] / 2); st.platePoses = new Map(res.placed.map((q) => [q.id, { x: 0, y: 0, rot: 0, lift: 0, hidden: q.plate !== 0 }]));
-    $('plateInfo').textContent = res.report.length + ' parts · ' + res.plates.length + (res.plates.length === 1 ? ' plate · ' : ' plates · ') + b[0] + ' × ' + b[1] + ' mm bed'; $('dlPlate').disabled = false; plateDirty = true;
+    $('plateInfo').textContent = res.report.length + ' parts, ' + res.plates.length + (res.plates.length === 1 ? ' plate, ' : ' plates, ') + b[0] + ' × ' + b[1] + ' mm bed'; $('dlPlate').disabled = false; plateDirty = true;
   }
   function drawPlate() {
     if (!gp || !st.platePoses) return; const dpr = window.devicePixelRatio || 1, w = pcv.clientWidth, h = Math.round(Math.max(260, Math.min(420, w * 0.5))); pcv.style.height = h + 'px';
@@ -117,10 +117,6 @@
   }
   function drawPad() {
     pc.clearRect(0, 0, pw, ph);
-    // a signing line with a cross, as on a form
-    const by = Math.round(ph * 0.72) + 0.5, bx = pw * 0.1; pc.strokeStyle = BLUE.pale; pc.lineWidth = 1; pc.beginPath(); pc.moveTo(bx + 22, by); pc.lineTo(pw * 0.9, by); pc.moveTo(bx, by - 14); pc.lineTo(bx + 11, by - 3); pc.moveTo(bx + 11, by - 14); pc.lineTo(bx, by - 3); pc.stroke();
-    // until you have written something of your own, a label under the line says so; it goes when the pen touches the paper
-    if (st.isDemo || (!st.raw.length && !st.live)) { pc.fillStyle = MUTED; pc.font = '400 14px Roboto, system-ui, sans-serif'; pc.textAlign = 'left'; pc.fillText('Write here', bx + 22, by + 20); }
     pc.lineCap = 'round'; pc.lineJoin = 'round';
     const strokes = st.live ? st.raw.concat([st.live]) : st.raw;
     pc.strokeStyle = BLUE.pale; pc.lineWidth = 5;

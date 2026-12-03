@@ -75,6 +75,8 @@ canvas{display:block;width:100%;touch-action:none}
 .crank .row{display:flex;gap:6px;align-items:center}
 .crank small{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .pill{padding:2px 10px;font-size:12px}
+/* kept in the page for the script, not shown: box size, sound switch, the dial's ticks and progress ring */
+#dims,#snd,#ticks,#prog{display:none}
 
 @media (max-width:1040px){
   .flow{grid-template-columns:minmax(0,1fr)}
@@ -89,7 +91,7 @@ canvas{display:block;width:100%;touch-action:none}
 
   <div class="flow">
     <section class="panel">
-      <div class="head"><h2>Signature</h2><span class="sp"></span>
+      <div class="head"><h2>Canvas</h2><span class="sp"></span>
         <button class="quiet" id="undo">Undo</button><button class="quiet" id="clear">Clear</button><button id="demo" title="Show another example">Example</button></div>
       <div class="body"><canvas id="pad" aria-label="Paper to write on"></canvas><div class="size" id="msg"></div></div>
     </section>
@@ -116,7 +118,7 @@ canvas{display:block;width:100%;touch-action:none}
             <g id="hand"><line x1="0" y1="0" x2="34" y2="0" stroke="var(--ink)" stroke-width="1.5"/><circle cx="34" cy="0" r="11" fill="var(--fill)" stroke="var(--ink)" stroke-width="1.5"/><circle r="5" fill="var(--white)" stroke="var(--ink)" stroke-width="1.5"/></g>
           </svg>
           <small id="turns">9 turns per signature</small>
-          <div class="row"><button class="pill" id="auto" aria-pressed="true">Auto</button><button class="pill" id="snd" aria-pressed="true" title="Gear clicks">Sound</button></div>
+          <div class="row"><button class="pill" id="auto" aria-pressed="true">Auto</button><button class="pill" id="snd" aria-pressed="false" title="Gear clicks">Sound</button></div>
         </div>
       </div>
     </section>
