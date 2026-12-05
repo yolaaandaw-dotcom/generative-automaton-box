@@ -4,10 +4,11 @@
 // looks at each pixel's neighbours and draws a line where the part number changes or the normal turns by more than ~29 deg.
 (function (root) {
   'use strict';
-  const VS = 'attribute vec3 p; attribute vec3 n; uniform mat4 vp; uniform vec4 pose; varying vec3 vn;' +
+  const VS = 'attribute vec3 p; attribute vec3 n; uniform mat4 vp; uniform vec4 pose; uniform vec3 tilt; varying vec3 vn;' +
     'void main(){ float c = cos(pose.z), s = sin(pose.z);' +
     ' vn = vec3(n.x*c - n.y*s, n.x*s + n.y*c, n.z);' +
-    ' gl_Position = vp * vec4(p.x*c - p.y*s + pose.x, p.x*s + p.y*c + pose.y, p.z + pose.w, 1.0); }';
+    ' float X = p.x*c - p.y*s + pose.x, Y = p.x*s + p.y*c + pose.y;' +
+    ' gl_Position = vp * vec4(X, Y, p.z + pose.w + max(0.0, tilt.x*X + tilt.y*Y + tilt.z), 1.0); }';   // tilt: a small lean, drawn as a shear. Only upward: what is behind the hinge line (the track's two eyes) stays where it is
   const FS = 'precision mediump float; varying vec3 vn; uniform float id;' +
     'void main(){ gl_FragColor = vec4(normalize(vn) * 0.5 + 0.5, id); }';
   const VS2 = 'attribute vec2 q; varying vec2 uv; void main(){ uv = q * 0.5 + 0.5; gl_Position = vec4(q, 0.0, 1.0); }';
@@ -37,7 +38,7 @@
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
     const program = (vs, fs) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); return p; };
     const p1 = program(VS, FS), p2 = program(VS2, FS2);
-    const l1 = { p: gl.getAttribLocation(p1, 'p'), n: gl.getAttribLocation(p1, 'n'), vp: gl.getUniformLocation(p1, 'vp'), pose: gl.getUniformLocation(p1, 'pose'), id: gl.getUniformLocation(p1, 'id') };
+    const l1 = { p: gl.getAttribLocation(p1, 'p'), n: gl.getAttribLocation(p1, 'n'), vp: gl.getUniformLocation(p1, 'vp'), pose: gl.getUniformLocation(p1, 'pose'), tilt: gl.getUniformLocation(p1, 'tilt'), id: gl.getUniformLocation(p1, 'id') };
     const l2 = { q: gl.getAttribLocation(p2, 'q'), tex: gl.getUniformLocation(p2, 'tex'), pal: gl.getUniformLocation(p2, 'pal'), px: gl.getUniformLocation(p2, 'px'), line: gl.getUniformLocation(p2, 'line'), wide: gl.getUniformLocation(p2, 'wide') };
     const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
     const tex = gl.createTexture(), palTex = gl.createTexture(), fbo = gl.createFramebuffer(), depth = gl.createRenderbuffer(); let fw = 0, fh = 0;
@@ -67,6 +68,7 @@
       }
       const num = old ? old.num : nextId++; parts.set(id, { buf: buffer(data), count: n, num }); setPal(num, rgb(fill), soft ? 254 : 255);
     }
+    function clear() { for (const pt of parts.values()) gl.deleteBuffer(pt.buf); parts.clear(); nextId = 3; }   // forget every part (the page changes to the other version of the machine)
     function setPaper(x0, y0, x1, y1) { const q = [x0, y0, x1, y0, x1, y1, x0, y0, x1, y1, x0, y1], d = []; for (let i = 0; i < 12; i += 2) d.push(q[i], q[i + 1], -0.15, 0, 0, 1); if (paper) gl.deleteBuffer(paper); paper = buffer(new Float32Array(d)); }
     function setTrace(pts, up) {
       const d = [], w = 0.6, n = pts.length;
@@ -86,12 +88,12 @@
       gl.useProgram(p1); gl.enableVertexAttribArray(l1.p); gl.enableVertexAttribArray(l1.n);
       const ce = Math.cos(cam.el), dd = cam.dist * cam.zoom, eye = [cam.at[0] + dd * ce * Math.sin(cam.az), cam.at[1] - dd * ce * Math.cos(cam.az), cam.at[2] + dd * Math.sin(cam.el)];
       gl.uniformMatrix4fv(l1.vp, false, mul(perspective(0.5, w / h, 20, 3000), lookAt(eye, cam.at)));
-      gl.uniform4f(l1.pose, 0, 0, 0, 0);
+      gl.uniform4f(l1.pose, 0, 0, 0, 0); gl.uniform3f(l1.tilt, 0, 0, 0);
       if (paper) { bind(paper); gl.uniform1f(l1.id, 1 / 255); gl.drawArrays(gl.TRIANGLES, 0, 6); }
       if (trace) { bind(trace); gl.uniform1f(l1.id, 2 / 255); gl.drawArrays(gl.TRIANGLES, 0, 6 * Math.max(0, Math.min(traceN, Math.round(inkUpTo)))); }
       for (const [id, pt] of parts) {
         const ps = poses.get(id); if (!ps || ps.hidden) continue;
-        bind(pt.buf); gl.uniform4f(l1.pose, ps.x, ps.y, ps.rot, ps.lift || 0); gl.uniform1f(l1.id, pt.num / 255); gl.drawArrays(gl.TRIANGLES, 0, pt.count);
+        bind(pt.buf); gl.uniform4f(l1.pose, ps.x, ps.y, ps.rot, ps.lift || 0); { const tl = ps.tilt; gl.uniform3f(l1.tilt, tl ? tl[0] : 0, tl ? tl[1] : 0, tl ? tl[2] : 0); } gl.uniform1f(l1.id, pt.num / 255); gl.drawArrays(gl.TRIANGLES, 0, pt.count);
       }
       gl.disableVertexAttribArray(l1.n);
       // pass 2: fills and lines
@@ -108,7 +110,7 @@
     canvas.addEventListener('pointermove', (e) => { if (!drag) return; cam.az -= (e.clientX - drag[0]) * 0.008; cam.el = Math.max(0.08, Math.min(1.5, cam.el + (e.clientY - drag[1]) * 0.006)); drag = [e.clientX, e.clientY]; if (onChange) onChange(); });
     const end = () => { drag = null; }; canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); cam.dist = Math.max(150, Math.min(900, cam.dist * Math.exp(e.deltaY * 0.0012))); if (onChange) onChange(); }, { passive: false });
-    return { setPart, setPaper, setTrace, draw, cam, setLook(paperHex, inkHex, lineHex) { setPal(1, rgb(paperHex), 255); setPal(2, rgb(inkHex), 255); if (lineHex) look.line = rgb(lineHex); }, set onChange(f) { onChange = f; } };
+    return { setPart, clear, setPaper, setTrace, draw, cam, setLook(paperHex, inkHex, lineHex) { setPal(1, rgb(paperHex), 255); setPal(2, rgb(inkHex), 255); if (lineHex) look.line = rgb(lineHex); }, set onChange(f) { onChange = f; } };
   }
   root.DBViewLine = { create };
 })(typeof self !== 'undefined' ? self : this);

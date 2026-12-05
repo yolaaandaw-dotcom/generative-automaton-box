@@ -8,8 +8,9 @@
 })(typeof self !== 'undefined' ? self : this, function (G, MC) {
   'use strict';
   // Printed upside down: parts whose wide face is on top as modelled. Laid on its side: the cam shaft, on its flat.
-  const FLIP = new Set(['gearMid', 'tube', 'pinB']), LAY = new Set(['shaft']);
-  const WHY = { gearMid: 'upside down, large wheel on the bed', tube: 'upside down, collar on the bed', pinB: 'upside down, head on the bed', shaft: 'lying on its flat', rockC: 'as it sits in the machine, SUPPORT under the upper arm', gearCrank: 'pinion on the bed, SUPPORT under the handle' };
+  const FLIP = new Set(['gearMid', 'tube', 'pinB', 'camA', 'camB', 'gearCam']), LAY = new Set(['shaft']);
+  const WHY = { gearMid: 'upside down, large wheel on the bed', tube: 'upside down, collar on the bed', pinB: 'upside down, head on the bed', shaft: 'lying on its flat', rockC: 'as it sits in the machine, SUPPORT under the upper arm', rockB: 'as it sits in the machine, SUPPORT under the upper eye of the fork', gearCrank: 'pinion on the bed', handle: 'arm on the bed', postMid: 'arm on the bed',
+    camA: 'upside down, cam on the bed', camB: 'upside down, cam on the bed', gearCam: 'upside down, wheel on the bed' };
 
   function orient(p) {
     let m = p.id === 'tube' ? G.solid(p.slabs.slice(2)) : MC.mesh(p);          // the tube's first two slabs are a stand-in for the pencil

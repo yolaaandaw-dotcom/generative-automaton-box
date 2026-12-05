@@ -93,7 +93,9 @@ body.empty .cams,body:not(.built) .machine,body:not(.built) .sheet{opacity:0;tra
 </head>
 <body class="empty">
 <div class="app">
-  <header><h1><b>Generative</b> Automaton Box</h1></header>
+  <header><h1><b>Generative</b> Automaton Box</h1>
+    <div class="seg" id="ver" role="group" aria-label="Version of the machine"><button data-v="1" aria-pressed="true">Version 1</button><button data-v="2" aria-pressed="false">Version 2</button></div>
+    <p id="about"></p></header>
 
   <div class="flow">
     <section class="panel">
@@ -139,8 +141,8 @@ body.empty .cams,body:not(.built) .machine,body:not(.built) .sheet{opacity:0;tra
         <button id="dlCams" title="The only parts that change with the signature">New signature: 3 cams + lid</button>
         <button id="dlAll">All parts as separate files</button>
         <p class="warn" id="dlMsg" role="alert"></p>
-        <p>Two parts need supports: the lift rocker and the crank.</p>
-        <small>Trial version. Nothing has been test printed; the pen lift and the four lid snaps are untested, so the parts may need tuning before they make a working machine.</small>
+        <p id="supports">Two parts need supports: the lift rocker and the crank.</p>
+        <small id="trial">Trial version. Nothing has been test printed; the pen lift and the four lid snaps are untested, so the parts may need tuning before they make a working machine.</small>
       </div>
     </div>
   </section>
@@ -154,8 +156,13 @@ body.empty .cams,body:not(.built) .machine,body:not(.built) .sheet{opacity:0;tra
 <script src="js/sign.js"></script>
 <script src="js/parts.js"></script>
 <script src="js/spring.js"></script>
+<!-- both versions of the machine: each has its own machine.js and plate.js, everything else is shared -->
 <script src="js/machine.js"></script>
 <script src="js/plate.js"></script>
+<script>window.DBVersions = { 1: { MC: DBMachine, PL: DBPlate } };</script>
+<script src="v2/js/machine.js"></script>
+<script src="v2/js/plate.js"></script>
+<script>DBVersions[2] = { MC: DBMachine, PL: DBPlate };</script>
 <script src="js/viewline.js"></script>
 <script src="js/make_app.js"></script>
 </body>

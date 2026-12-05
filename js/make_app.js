@@ -1,11 +1,25 @@
 // make_app.js - the generator page, laid out as the pipeline itself: signature -> three cams -> machine.
 // The paper is both the input and the machine's output (pale = what you wrote, blue = what the machine has written so far);
 // the cams in the middle change shape while you write and turn with the crank; the machine is a line drawing.
+// The page holds both versions of the machine. Each has its own machine.js and plate.js, which make.html keeps in DBVersions;
+// everything else is shared. setVersion() swaps them and builds the page again from the drawing that is on the paper.
 (function () {
   'use strict';
-  const G = DBGeom, S = DBSign, MC = DBMachine, M = MC.M, TAU = Math.PI * 2, $ = (id) => document.getElementById(id);
+  const G = DBGeom, S = DBSign, TAU = Math.PI * 2, $ = (id) => document.getElementById(id);
+  // what the page and the README in the download say about each version; tag goes into the names of the downloaded files
+  const VERSIONS = {
+    1: { tag: '', title: 'Signature machine, 35 mm movement - trial parts', about: '',
+      supports: 'Two parts need supports: the lift rocker and the crank.',
+      trial: 'Trial version. Nothing has been test printed; the pen lift and the four lid snaps are untested, so the parts may need tuning before they make a working machine.',
+      readme: ['Note: none of these parts has been test printed. The pen lift (arc track raised by a ramp on the lift rocker) is untested and', 'may bind or droop; snap fits are not designed yet, and the gear teeth are not phased, so the parts do not yet assemble into a working machine.', 'Parts are saved in the position they should print in. Two need support: rockC (under its upper arm) and gearCrank (under the handle).'] },
+    2: { tag: '_v2', title: 'Signature machine, 35 mm movement, version 2 - trial parts', about: 'Smaller box, flat springs. Still in testing.',
+      supports: 'Two parts need supports: the lift rocker and rocker B. Cut the pencil to 38 mm.',
+      trial: 'Trial version. Nothing has been test printed; the pen lift, the clips and the press fits are untested, so the parts may need tuning before they make a working machine.',
+      readme: ['Note: none of these parts has been test printed. The pen lift, the clips and the press fits are untested and may need tuning.', 'Parts are saved in the position they should print in. Two need support: rockC (under its upper arm) and rockB (under the upper eye of its fork).', 'The pencil must end no more than 38 mm above the paper, or it runs into the lift track.'] },
+  };
+  let ver = 0, MC = null, M = null, PL = null, sz = null;     // the version on show: its machine, its configuration, its plate packer, its outside size
   const TURNS = 9, AUTO = TURNS / 13;                 // crank turns per signature; auto speed in turns per second
-  const pad = $('pad'), pc = pad.getContext('2d'), cv = $('gl'), gl = DBViewLine.create(cv), pcv = $('plate'), gp = DBViewLine.create(pcv), PL = DBPlate;
+  const pad = $('pad'), pc = pad.getContext('2d'), cv = $('gl'), gl = DBViewLine.create(cv), pcv = $('plate'), gp = DBViewLine.create(pcv);
   const st = { raw: [], isDemo: false, demoI: 0, sol: null, parts: [], built: null, turn: 0, vel: AUTO, auto: true, grab: null, ex: 0, exGoal: 0, box: false, boxK: 0, drop: 0, sound: false, dirty: true, live: null, lastSolve: 0 };
   const DEMOS = ['flower'];
   const BLUE = { deep: '#0b2a5b', main: '#1857d6', mid: '#5b8def', pale: '#bcd0f5', line: '#dbe6f8', white: '#ffffff' }, MUTED = '#4a6594';   // MUTED = --muted in make.html
@@ -161,7 +175,7 @@
     const sol = st.built; if (!sol) return;
     const phi = st.turn / TURNS * TAU, s = S.stateAt(sol, phi), poses = new Map(), ex = st.ex * st.ex * (3 - 2 * st.ex), dropUp = st.drop * st.drop * 46;
     const grown = st.growT ? (performance.now() - st.growT) / 170 : 1e9; if (grown < st.parts.length + 1) st.dirty = true;      // parts so far, one every 170 ms
-    for (const p of st.parts) { const t = p.pose(s), g = grown - ((st.order && st.order.get(p.id)) || 0), fall = g < 1 ? (1 - Math.max(0, g)) * (1 - Math.max(0, g)) * 30 : 0; poses.set(p.id, { x: t.x, y: t.y, rot: t.rot, lift: (t.lift || 0) + ex * p.explode * 9 + (p.custom ? dropUp : 0) + fall, hidden: (p.lid && !st.box) || g <= 0 }); poses.set(p.id + '~', poses.get(p.id)); }
+    for (const p of st.parts) { const t = p.pose(s), g = grown - ((st.order && st.order.get(p.id)) || 0), fall = g < 1 ? (1 - Math.max(0, g)) * (1 - Math.max(0, g)) * 30 : 0; poses.set(p.id, { x: t.x, y: t.y, rot: t.rot, tilt: t.tilt, lift: (t.lift || 0) + ex * p.explode * 9 + (p.custom ? dropUp : 0) + fall, hidden: (p.lid && !st.box) || g <= 0 }); poses.set(p.id + '~', poses.get(p.id)); }
     poses.set('walls', { x: 0, y: 0, rot: 0, lift: 0, hidden: !st.box });
     gl.cam.at = [16, -38, 26 + ex * 34]; st.boxK += ((st.box ? 1 : 0) - st.boxK) * 0.2; if (Math.abs((st.box ? 1 : 0) - st.boxK) > 0.004) st.dirty = true;
     gl.cam.zoom = (w / h < 1.2 ? 1.25 : 1) * (1.12 + ex * 0.5 + st.boxK * 0.4); gl.cam.at[1] -= st.boxK * 14;
@@ -169,7 +183,26 @@
   }
   // "Drag to rotate" stays on the drawing until it has been turned (or zoomed) once
   if (gl) { gl.setLook('#ffffff', BLUE.main, '#153e9f'); gl.cam.dist = 300; gl.cam.az = -0.6; gl.cam.el = 0.7; gl.onChange = () => { st.dirty = true; $('spin').classList.add('gone'); }; } else $('spin').remove();
-  const sz = MC.size(); $('dims').textContent = sz.x.toFixed(0) + ' × ' + sz.y.toFixed(0) + ' × ' + sz.z.toFixed(0) + ' mm';
+
+  // ---------------------------------------------------------------- the two versions
+  // Nothing built for one version is kept for the other: the parts in both drawings, the plate, the solution. The paper keeps its drawing.
+  function setVersion(v) {
+    v = VERSIONS[v] && DBVersions[v] ? +v : 1; if (v === ver) return;
+    ver = v; MC = DBVersions[v].MC; M = MC.M; PL = DBVersions[v].PL; sz = MC.size();
+    $('dims').textContent = sz.x.toFixed(0) + ' × ' + sz.y.toFixed(0) + ' × ' + sz.z.toFixed(0) + ' mm';
+    for (const b of $('ver').children) b.setAttribute('aria-pressed', +b.dataset.v === v);
+    $('about').textContent = VERSIONS[v].about; $('supports').textContent = VERSIONS[v].supports; $('trial').textContent = VERSIONS[v].trial;
+    clearTimeout(update.t); clearTimeout(rebuild.t);
+    st.sol = null; st.parts = []; st.built = null; st.plate = null; st.platePoses = null; st.order = null; st.growT = 0; st.drop = 0; st.turn = 0; plateCache.clear();
+    if (gl) gl.clear(); if (gp) gp.clear();
+    for (const id of ['cA', 'cB', 'cC', 'cD']) $(id).innerHTML = '';
+    $('plateInfo').textContent = ''; $('dlMsg').textContent = ''; $('dlCams').disabled = $('dlAll').disabled = $('dlPlate').disabled = true;
+    document.body.classList.remove('built');
+    update(true);
+  }
+  for (const b of $('ver').children) b.onclick = () => { const v = +b.dataset.v; history.replaceState(null, '', v === 1 ? location.pathname + location.search : '#v' + v); setVersion(v); };
+  const wanted = () => { const m = /^#v(\d)$/.exec(location.hash); return m ? +m[1] : 1; };
+  window.addEventListener('hashchange', () => setVersion(wanted()));
 
   // ---------------------------------------------------------------- the crank
   const knob = $('knob'), hand = $('hand'); $('turns').textContent = TURNS + ' turns per signature';
@@ -222,21 +255,21 @@
   // Print orientation: as modelled, except parts whose wide face is on top. The tube's first two slabs are a stand-in for the pencil.
   const printMesh = (p) => PL.orient(p);
   const save = (data, name, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: type || 'application/octet-stream' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
-  function downloadPlate() { const res = st.plate; if (!res) return; res.plates.forEach((m, i) => save(G.stl(m), res.plates.length === 1 ? 'signature_machine_plate.stl' : 'signature_machine_plate_' + (i + 1) + '.stl', 'model/stl')); }
+  function downloadPlate() { const res = st.plate, tag = VERSIONS[ver].tag; if (!res) return; res.plates.forEach((m, i) => save(G.stl(m), 'signature_machine_plate' + tag + (res.plates.length === 1 ? '' : '_' + (i + 1)) + '.stl', 'model/stl')); }
   async function download(only) {
     if (!st.built) return; const btn = $(only ? 'dlCams' : 'dlAll'), label = btn.textContent; btn.disabled = true; btn.textContent = 'Generating…'; $('dlMsg').textContent = '';
     await new Promise((r) => setTimeout(r, 30));
     try {
       // only = just the parts made from the signature (the three cams and the lid): all that is reprinted to make the machine write something else
-      const zip = new JSZip(), list = st.parts.filter((p) => !p.ghost && (!only || p.custom)), sol = st.built, names = [];
+      const zip = new JSZip(), V = VERSIONS[ver], list = (MC.printParts ? MC.printParts(st.parts) : st.parts).filter((p) => !p.ghost && (!only || p.custom)), sol = st.built, names = [];   // printParts: version 2 prints each spring in one piece with its rocker
       for (const p of list) { zip.file(p.id + '.stl', G.stl(printMesh(p))); names.push(p.id + '.stl' + (p.custom ? '  (this signature)' : '')); await new Promise((r) => setTimeout(r, 0)); }
-      zip.file('README.txt', ['Signature machine, 35 mm movement - trial parts', '', 'Written size: ' + sol.size.w.toFixed(1) + ' x ' + sol.size.h.toFixed(1) + ' mm, ' + sol.nStrokes + ' stroke(s); ' + TURNS + ' turns of the crank per signature.',
+      zip.file('README.txt', [V.title, '', 'Written size: ' + sol.size.w.toFixed(1) + ' x ' + sol.size.h.toFixed(1) + ' mm, ' + sol.nStrokes + ' stroke(s); ' + TURNS + ' turns of the crank per signature.',
         'Outside: ' + sz.x.toFixed(0) + ' x ' + sz.y.toFixed(0) + ' x ' + sz.z.toFixed(0) + ' mm.', '',
-        'Note: none of these parts has been test printed. The pen lift (arc track raised by a ramp on the lift rocker) is untested and', 'may bind or droop; snap fits are not designed yet, and the gear teeth are not phased, so the parts do not yet assemble into a working machine.', 'Parts are saved in the position they should print in. Two need support: rockC (under its upper arm) and gearCrank (under the handle).', '',
+        ...V.readme, '',
         'camA, camB, camC and lid (the signature is cut 0.6 mm into its top) belong to this signature; every other part stays the same for a new one.', '', ...names].join('\n'));
-      zip.file('signature.json', JSON.stringify({ version: 1, strokes: st.raw.map((s) => s.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)])) }));
+      zip.file('signature.json', JSON.stringify({ version: 1, machine: ver, strokes: st.raw.map((s) => s.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)])) }));
       const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }), a = document.createElement('a');
-      a.href = URL.createObjectURL(blob); a.download = only ? 'signature_cams_and_lid.zip' : 'signing_machine_parts.zip'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      a.href = URL.createObjectURL(blob); a.download = (only ? 'signature_cams_and_lid' : 'signing_machine_parts') + V.tag + '.zip'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     } catch (e) { console.error(e); $('dlMsg').textContent = 'Could not generate the files: ' + e.message; }
     btn.disabled = false; btn.textContent = label;
   }
@@ -245,6 +278,6 @@
 
   // ---------------------------------------------------------------- start
   function resize() { const old = [pw, ph]; sizePad(); if (st.isDemo) { st.raw = demoRaw(DEMOS[st.demoI]); update(true); } else if (old[0] && st.raw.length) { const k = Math.min(pw / old[0], ph / old[1]); st.raw = st.raw.map((s) => s.map((p) => [pw / 2 + (p[0] - old[0] / 2) * k, ph / 2 + (p[1] - old[1] / 2) * k])); update(true); } st.dirty = true; plateDirty = true; }
-  window.addEventListener('resize', resize); resize(); requestAnimationFrame(frame);
-  window.DBMake = { st, solve, printMesh, layPlate };
+  window.addEventListener('resize', resize); setVersion(wanted()); resize(); requestAnimationFrame(frame);
+  window.DBMake = { st, solve, printMesh, layPlate, setVersion, get version() { return ver; } };
 })();
