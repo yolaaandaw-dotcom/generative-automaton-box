@@ -175,7 +175,7 @@
     const sol = st.built; if (!sol) return;
     const phi = st.turn / TURNS * TAU, s = S.stateAt(sol, phi), poses = new Map(), ex = st.ex * st.ex * (3 - 2 * st.ex), dropUp = st.drop * st.drop * 46;
     const grown = st.growT ? (performance.now() - st.growT) / 170 : 1e9; if (grown < st.parts.length + 1) st.dirty = true;      // parts so far, one every 170 ms
-    for (const p of st.parts) { const t = p.pose(s), g = grown - ((st.order && st.order.get(p.id)) || 0), fall = g < 1 ? (1 - Math.max(0, g)) * (1 - Math.max(0, g)) * 30 : 0; poses.set(p.id, { x: t.x, y: t.y, rot: t.rot, tilt: t.tilt, lift: (t.lift || 0) + ex * p.explode * 9 + (p.custom ? dropUp : 0) + fall, hidden: (p.lid && !st.box) || g <= 0 }); poses.set(p.id + '~', poses.get(p.id)); }
+    for (const p of st.parts) { const t = p.pose(s), g = grown - ((st.order && st.order.get(p.id)) || 0), fall = g < 1 ? (1 - Math.max(0, g)) * (1 - Math.max(0, g)) * 30 : 0; poses.set(p.id, { x: t.x, y: t.y, rot: t.rot, tilt: t.tilt, lift: (t.lift || 0) + ex * p.explode * 9 + (p.custom ? dropUp : 0) + fall, hidden: (p.lid && !st.box) || (st.bare && p.id === 'frame') || g <= 0 }); poses.set(p.id + '~', poses.get(p.id)); }
     poses.set('walls', { x: 0, y: 0, rot: 0, lift: 0, hidden: !st.box });
     gl.cam.at = [16, -38, 26 + ex * 34]; st.boxK += ((st.box ? 1 : 0) - st.boxK) * 0.2; if (Math.abs((st.box ? 1 : 0) - st.boxK) > 0.004) st.dirty = true;
     gl.cam.zoom = (w / h < 1.2 ? 1.25 : 1) * (1.12 + ex * 0.5 + st.boxK * 0.4); gl.cam.at[1] -= st.boxK * 14;
@@ -219,7 +219,7 @@
   knob.addEventListener('keydown', (e) => { const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0; if (!d) return; setAuto(false); st.vel = 0; st.turn += d / 12; st.dirty = true; e.preventDefault(); });
   $('auto').onclick = () => { setAuto(!st.auto); audio(); };
   // three ways to look at it: the closed box, the movement without its case, everything lifted apart
-  for (const b of $('mode').children) b.onclick = () => { const m = b.dataset.m; st.box = m !== 'open'; st.exGoal = m === 'apart' ? 1 : 0; for (const o of $('mode').children) o.setAttribute('aria-pressed', o === b); st.dirty = true; };
+  for (const b of $('mode').children) b.onclick = () => { const m = b.dataset.m; st.bare = m === 'bare'; st.box = m === 'box' || m === 'apart'; st.exGoal = m === 'apart' || m === 'bare' ? 1 : 0; for (const o of $('mode').children) o.setAttribute('aria-pressed', o === b); st.dirty = true; };
   $('snd').onclick = () => { st.sound = !st.sound; $('snd').setAttribute('aria-pressed', st.sound); audio(); };
 
   // one soft click per tooth of the crank pinion
