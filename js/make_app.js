@@ -9,9 +9,11 @@
   // what the page and the README in the download say about each version; tag goes into the names of the downloaded files
   const VERSIONS = {
     1: { tag: '', title: 'Signature machine, 35 mm movement - trial parts', about: '',
-      supports: 'Two parts need supports: the lift rocker and the crank.',
-      trial: 'Trial version. Nothing has been test printed; the pen lift and the four lid snaps are untested, so the parts may need tuning before they make a working machine.',
-      readme: ['Note: none of these parts has been test printed. The pen lift (arc track raised by a ramp on the lift rocker) is untested and', 'may bind or droop; snap fits are not designed yet, and the gear teeth are not phased, so the parts do not yet assemble into a working machine.', 'Parts are saved in the position they should print in. Two need support: rockC (under its upper arm) and gearCrank (under the handle).'] },
+      supports: 'Two parts need supports: the lift rocker and rocker B. Cut the pencil to 42 mm.',
+      trial: 'Trial version. This model has not been printed since its fixings were reworked; the pen lift, the clips and the press fits are untested, so the parts may need tuning.',
+      readme: ['Note: the parts have not been printed since the fixings were reworked. The pen lift, the clips and the press fits are untested and may need tuning.', 'Parts are saved in the position they should print in. Two need support: rockC (under both arms) and rockB (under the upper eye of its fork).',
+        'The springs are wound when the machine is put together. Each barrel is fixed: push its three ears down over the three pegs. Push the rocker onto', 'the hex boss with its arm 30 degrees forward of straight sideways (rocker A to the right, rocker B to the left), swing the arm round the front to the other', 'side against the spring (A ends up front left, B front right) and hold it there while the cam goes down the shaft. The cam then keeps the spring wound.',
+        'The pencil must end no more than 42 mm above the paper, or it runs into the lift rocker.'] },
     2: { tag: '_v2', title: 'Signature machine, 35 mm movement, version 2 - trial parts', about: 'Smaller box, flat springs. Still in testing.',
       supports: 'Two parts need supports: the lift rocker and rocker B. Cut the pencil to 38 mm.',
       trial: 'Trial version. Nothing has been test printed; the pen lift, the clips and the press fits are untested, so the parts may need tuning before they make a working machine.',

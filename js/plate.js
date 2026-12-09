@@ -8,8 +8,9 @@
 })(typeof self !== 'undefined' ? self : this, function (G, MC) {
   'use strict';
   // Printed upside down: parts whose wide face is on top as modelled. Laid on its side: the cam shaft, on its flat.
-  const FLIP = new Set(['gearMid', 'tube', 'pinB']), LAY = new Set(['shaft']);
-  const WHY = { gearMid: 'upside down, large wheel on the bed', tube: 'upside down, collar on the bed', pinB: 'upside down, head on the bed', shaft: 'lying on its flat', rockC: 'as it sits in the machine, SUPPORT under the upper arm', gearCrank: 'pinion on the bed, SUPPORT under the handle' };
+  const FLIP = new Set(['gearMid', 'tube', 'pinB', 'camA', 'camB', 'gearCam']), LAY = new Set(['shaft']);
+  const WHY = { gearMid: 'upside down, large wheel on the bed', tube: 'upside down, collar on the bed', pinB: 'upside down, head on the bed', shaft: 'lying on its flat', rockC: 'as it sits in the machine, standing on its hub, SUPPORT under both arms', rockB: 'as it sits in the machine, SUPPORT under the upper eye of the fork', gearCrank: 'pinion on the bed', handle: 'arm on the bed', postMid: 'arm on the bed',
+    camA: 'upside down, cam on the bed', camB: 'upside down, cam on the bed', gearCam: 'upside down, wheel on the bed' };
 
   function orient(p) {
     let m = p.id === 'tube' ? G.solid(p.slabs.slice(2)) : MC.mesh(p);          // the tube's first two slabs are a stand-in for the pencil
@@ -50,7 +51,7 @@
   // cache: a Map kept by the caller; parts that do not depend on the signature are laid out from it instead of being meshed again.
   function plates(parts, opts) {
     opts = opts || {}; const bed = opts.bed || [256, 256], border = opts.border === undefined ? 4 : opts.border, gap = opts.gap === undefined ? 2.5 : opts.gap, W = bed[0] - 2 * border, H = bed[1] - 2 * border;
-    const list = parts.filter((p) => !p.ghost), cache = opts.cache, meshes = list.map((p) => { if (!cache || p.custom) return orient(p); if (!cache.has(p.id)) cache.set(p.id, orient(p)); return cache.get(p.id); }), items = meshes.map((m) => ({ w: m.bbox[3] - m.bbox[0], h: m.bbox[4] - m.bbox[1] }));
+    const list = MC.printParts(parts).filter((p) => !p.ghost), cache = opts.cache, meshes = list.map((p) => { if (!cache || p.custom) return orient(p); if (!cache.has(p.id)) cache.set(p.id, orient(p)); return cache.get(p.id); }), items = meshes.map((m) => ({ w: m.bbox[3] - m.bbox[0], h: m.bbox[4] - m.bbox[1] }));
     const pk = pockets().map((q) => ({ host: list.findIndex((p) => p.id === q.host), box: q.box })).filter((q) => q.host >= 0);
     let best = null;
     const keys = [(q) => Math.max(q.w, q.h), (q) => q.w * q.h, (q) => Math.min(q.w, q.h), (q) => q.w + q.h], pocketKeys = keys.concat([null]);
