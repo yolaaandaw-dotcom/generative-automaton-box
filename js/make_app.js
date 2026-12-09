@@ -77,18 +77,22 @@
   }
   // ---------------------------------------------------------------- the print plate
   // Every part laid out the way it prints, on one bed. Parts that do not depend on the signature are kept from the first time.
-  const plateCache = new Map(); let plateDirty = false;
+  const plateCache = new Map(); let plateDirty = false, bedsShown = 0, bedsSet = false;
   function layPlate() {
     if (!gp || !st.built) return; const res = PL.plates(st.parts, { cache: plateCache }), b = res.bed; st.plate = res;
+    // more than one plate: the beds are drawn side by side, each further plate on a bed of its own to the right
+    const step = b[0] + 16, nPl = res.plates.length;
     for (const q of res.placed) {
-      let mesh = q.mesh;
+      let mesh = q.plate ? G.place(q.mesh, { x: q.plate * step }) : q.mesh;
       if (q.id === 'frame') {            // for the drawing only: the case with a plain top edge, so that its walls can be outlined
         const fr = st.parts[0], wall = fr.slabs.filter((s) => s.shell && s.z0 === 0).sort((a, b) => b.z1 - a.z1)[0], zl = MC.M.z.lid;
-        mesh = G.place(G.forPrint(G.solid(fr.slabs.filter((s) => !s.shell || s.z1 <= wall.z1 + 1e-6 || s.z0 >= zl - 1e-6).concat([{ reg: wall.reg, z0: wall.z1, z1: zl }]))), { rot: q.quarter * Math.PI / 2, x: q.cx, y: q.cy });
+        mesh = G.place(G.forPrint(G.solid(fr.slabs.filter((s) => !s.shell || s.z1 <= wall.z1 + 1e-6 || s.z0 >= zl - 1e-6).concat([{ reg: wall.reg, z0: wall.z1, z1: zl }]))), { rot: q.quarter * Math.PI / 2, x: q.cx + q.plate * step, y: q.cy });
       }
       gp.setPart(q.id, mesh, q.custom ? '#dce8fc' : BLUE.white, q.id === 'lid' || q.id === 'gearCrank');
     }
-    gp.setPaper(-b[0] / 2, -b[1] / 2, b[0] / 2, b[1] / 2); st.platePoses = new Map(res.placed.map((q) => [q.id, { x: 0, y: 0, rot: 0, lift: 0, hidden: q.plate !== 0 }]));
+    gp.setPaper(-b[0] / 2, -b[1] / 2, b[0] / 2, b[1] / 2); st.platePoses = new Map(res.placed.map((q) => [q.id, { x: 0, y: 0, rot: 0, lift: 0 }]));
+    for (let k = 1; k < 4; k++) { const id = 'bed' + k; if (k < nPl) { gp.setPart(id, G.solid([{ reg: G.rect(k * step - b[0] / 2, -b[1] / 2, k * step + b[0] / 2, b[1] / 2), z0: -0.6, z1: -0.15 }]), '#ffffff', false); st.platePoses.set(id, { x: 0, y: 0, rot: 0, lift: 0 }); } else if (bedsShown > k - 1) { gp.setPart(id, G.solid([{ reg: G.rect(0, 0, 0.1, 0.1), z0: -0.6, z1: -0.5 }]), '#ffffff', false); st.platePoses.set(id, { x: 0, y: 0, rot: 0, lift: 0, hidden: true }); } }
+    if (nPl !== bedsShown + 1 || !bedsSet) { gp.cam.at = [(nPl - 1) * step / 2, -4, 8]; gp.cam.dist = nPl > 1 ? 500 + 330 * (nPl - 1) : 500; bedsSet = true; } bedsShown = nPl - 1;
     $('plateInfo').textContent = res.report.length + ' parts, ' + res.plates.length + (res.plates.length === 1 ? ' plate, ' : ' plates, ') + b[0] + ' × ' + b[1] + ' mm bed'; $('dlPlate').disabled = false; plateDirty = true;
   }
   function drawPlate() {
